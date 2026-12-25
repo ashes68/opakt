@@ -1,0 +1,16 @@
+# Normalize source/doc text files to LF in the repository
+* text=auto eol=lf
+
+# Test fixtures must stay byte-for-byte identical after clone (tests assert exact bytes);
+# this rule is placed AFTER '*' so it takes precedence over text=auto.
+tests/fixtures/** -text
+*.pakt binary
+
+# Image/icon/package assets must never be line-ending converted
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.exe binary

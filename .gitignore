@@ -1,0 +1,27 @@
+# Rust build artifacts
+/target/
+**/target/
+
+# Frontend build artifacts
+node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/
+
+# Local logs and smoke-test JSON reports (contain local paths)
+*.log
+/p0a-*.json
+/p0b-*.json
+
+# Internal development documents & notes — kept locally only, NOT published
+/docs/*
+!/docs/screenshots/
+/docs/screenshots/*
+!/docs/screenshots/public/
+
+# Editor / agent / OS local files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.doubao/
+.claude/

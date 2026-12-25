@@ -1,0 +1,2064 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import "./style.css";
+
+type FormatCapability = {
+  id: string;
+  label: string;
+  read: boolean;
+  write: boolean;
+  list: boolean;
+  verify: boolean;
+  extractMember: boolean;
+  notes: string;
+};
+
+type Capabilities = {
+  apiVersion: string;
+  phase: string;
+  product: string;
+  offlineOnly: boolean;
+  formats: FormatCapability[];
+  credentials: string[];
+  notes: string[];
+};
+
+type Selection = {
+  selectionId: string;
+  displayName: string;
+  sizeBytes: number;
+};
+
+type Destination = {
+  destinationId: string;
+  displayName: string;
+};
+
+type ArchiveHeader = {
+  format: string;
+  formatVersion: number;
+  suiteId: number;
+  suiteName: string;
+  flagsRaw: number;
+  plaintext: boolean;
+  signed: boolean;
+  fec: boolean;
+  fileSize: number;
+  totalBricks: number;
+  generation: number;
+  keySlotCount: number;
+  maxDecoderMemKib: number;
+  maxFrameRaw: number;
+  usedMirror: boolean;
+};
+
+type ProbeArchive = {
+  operationId: string;
+  header: ArchiveHeader;
+  requiresPassword: boolean;
+};
+
+type ArchiveEntry = {
+  index: number;
+  path: string;
+  kind: string;
+  kindCode: number;
+  size: number;
+  mode: string;
+  modeRaw: number;
+  mtimeUnixMs: number | null;
+  hasContentHash: boolean;
+};
+
+type OpenArchive = {
+  operationId: string;
+  header: ArchiveHeader;
+  namePolicy: number;
+  namePolicyLabel: string;
+  entries: ArchiveEntry[];
+};
+
+type VerifyArchive = {
+  operationId: string;
+  entriesVerified: number;
+  merkleRootHex: string;
+  usedMirror: boolean;
+  namePolicy: number;
+  namePolicyLabel: string;
+  signatureFingerprintHex: string | null;
+  signatureTrust: string;
+  externalRootChecked: boolean;
+};
+
+type ExtractedEntry = {
+  path: string;
+  kind: string;
+  bytes: number;
+};
+
+type ExtractWarning = {
+  path: string;
+  kind: string;
+  message: string;
+};
+
+type ExtractReport = {
+  extracted: ExtractedEntry[];
+  warnings: ExtractWarning[];
+};
+
+type ExtractArchive = {
+  operationId: string;
+  mode: ExtractMode;
+  requestedMemberCount: number;
+  report: ExtractReport;
+};
+
+type ExtractFailure = {
+  error: BridgeError;
+  report: ExtractReport;
+};
+
+type BridgeError = {
+  code: string;
+  paktCode: number | null;
+  paktName: string | null;
+  message: string;
+};
+
+type OperationEvent = {
+  operationId: string;
+  kind: string;
+  phase: string | null;
+  completedBricks: number;
+  totalBricks: number | null;
+  processedBytes: number;
+  totalBytes: number | null;
+};
+
+type BusyKind =
+  | "picking"
+  | "probing"
+  | "opening"
+  | "verifying"
+  | "pickingDestination"
+  | "extracting";
+
+type OperationKind = "verify" | "extract";
+type ExtractMode = "full" | "selected";
+
+type OperationState = {
+  operationId: string;
+  kind: OperationKind;
+  phase: string | null;
+  completedBricks: number;
+  totalBricks: number | null;
+  processedBytes: number;
+  totalBytes: number | null;
+};
+
+type ExtractAttempt = {
+  mode: ExtractMode;
+  memberCount: number;
+  destinationName: string;
+  operationId: string | null;
+};
+
+const state: {
+  capabilities: Capabilities | null;
+  selection: Selection | null;
+  probe: ProbeArchive | null;
+  opened: OpenArchive | null;
+  verify: VerifyArchive | null;
+  verifyError: BridgeError | null;
+  destination: Destination | null;
+  selectedPaths: Set<string>;
+  extract: ExtractArchive | null;
+  extractFailure: ExtractFailure | null;
+  lastExtractAttempt: ExtractAttempt | null;
+  pendingExtract: { mode: ExtractMode; memberCount: number } | null;
+  operation: OperationState | null;
+  cancelRequested: boolean;
+  error: BridgeError | null;
+  busy: BusyKind | null;
+  search: string;
+} = {
+  capabilities: null,
+  selection: null,
+  probe: null,
+  opened: null,
+  verify: null,
+  verifyError: null,
+  destination: null,
+  selectedPaths: new Set<string>(),
+  extract: null,
+  extractFailure: null,
+  lastExtractAttempt: null,
+  pendingExtract: null,
+  operation: null,
+  cancelRequested: false,
+  error: null,
+  busy: null,
+  search: "",
+};
+
+function byId<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) {
+    throw new Error(`missing element #${id}`);
+  }
+  return element as T;
+}
+
+const elements = {
+  pickButtons: Array.from(document.querySelectorAll<HTMLButtonElement>(".js-pick")),
+  errorBanner: byId<HTMLDivElement>("error-banner"),
+  errorTitle: byId<HTMLElement>("error-title"),
+  errorMessage: byId<HTMLSpanElement>("error-message"),
+  errorCode: byId<HTMLSpanElement>("error-code"),
+  dismissError: byId<HTMLButtonElement>("dismiss-error"),
+  apiVersion: byId<HTMLSpanElement>("api-version"),
+  capabilityList: byId<HTMLDivElement>("capability-list"),
+  capabilityNote: byId<HTMLParagraphElement>("capability-note"),
+  selectionStatus: byId<HTMLSpanElement>("selection-status"),
+  selectionEmpty: byId<HTMLDivElement>("selection-empty"),
+  selectionContent: byId<HTMLDivElement>("selection-content"),
+  fileName: byId<HTMLDivElement>("file-name"),
+  fileSize: byId<HTMLDivElement>("file-size"),
+  archiveFlags: byId<HTMLDivElement>("archive-flags"),
+  headerMeta: byId<HTMLDListElement>("header-meta"),
+  passwordBlock: byId<HTMLDivElement>("password-block"),
+  passwordInput: byId<HTMLInputElement>("password-input"),
+  clearPasswordBtn: byId<HTMLButtonElement>("clear-password-btn"),
+  unlockBtn: byId<HTMLButtonElement>("unlock-btn"),
+  verifyBtn: byId<HTMLButtonElement>("verify-btn"),
+  closeBtn: byId<HTMLButtonElement>("close-btn"),
+  archiveTitle: byId<HTMLHeadingElement>("archive-title"),
+  entryCount: byId<HTMLSpanElement>("entry-count"),
+  searchInput: byId<HTMLInputElement>("search-input"),
+  extractBar: byId<HTMLDivElement>("extract-bar"),
+  selectionCount: byId<HTMLSpanElement>("selection-count"),
+  selectAllBtn: byId<HTMLButtonElement>("select-all-btn"),
+  clearSelectionBtn: byId<HTMLButtonElement>("clear-selection-btn"),
+  destinationLabel: byId<HTMLSpanElement>("destination-label"),
+  extractAllBtn: byId<HTMLButtonElement>("extract-all-btn"),
+  extractSelectedBtn: byId<HTMLButtonElement>("extract-selected-btn"),
+  emptyState: byId<HTMLDivElement>("empty-state"),
+  loadingState: byId<HTMLDivElement>("loading-state"),
+  loadingTitle: byId<HTMLHeadingElement>("loading-title"),
+  loadingNote: byId<HTMLParagraphElement>("loading-note"),
+  archiveView: byId<HTMLDivElement>("archive-view"),
+  entryRows: byId<HTMLTableSectionElement>("entry-rows"),
+  tableSummary: byId<HTMLSpanElement>("table-summary"),
+  operationId: byId<HTMLSpanElement>("operation-id"),
+  progressPanel: byId<HTMLDivElement>("progress-panel"),
+  progressTitle: byId<HTMLElement>("progress-title"),
+  progressDetail: byId<HTMLSpanElement>("progress-detail"),
+  progressTrack: byId<HTMLDivElement>("progress-track"),
+  progressFill: byId<HTMLDivElement>("progress-fill"),
+  progressNote: byId<HTMLParagraphElement>("progress-note"),
+  cancelOperationBtn: byId<HTMLButtonElement>("cancel-operation-btn"),
+  extractResult: byId<HTMLDivElement>("extract-result"),
+  extractBadge: byId<HTMLSpanElement>("extract-badge"),
+  extractBody: byId<HTMLDivElement>("extract-body"),
+  verifyResult: byId<HTMLDivElement>("verify-result"),
+  verifyBadge: byId<HTMLSpanElement>("verify-badge"),
+  verifyBody: byId<HTMLDivElement>("verify-body"),
+  stateStructure: byId<HTMLDivElement>("state-structure"),
+  stateMember: byId<HTMLDivElement>("state-member"),
+  stateVerify: byId<HTMLDivElement>("state-verify"),
+  stateSignature: byId<HTMLDivElement>("state-signature"),
+};
+
+function normalizeError(raw: unknown): BridgeError {
+  if (typeof raw === "object" && raw !== null) {
+    const candidate = raw as Partial<BridgeError>;
+    if (typeof candidate.code === "string" && typeof candidate.message === "string") {
+      return {
+        code: candidate.code,
+        paktCode: typeof candidate.paktCode === "number" ? candidate.paktCode : null,
+        paktName: typeof candidate.paktName === "string" ? candidate.paktName : null,
+        message: candidate.message,
+      };
+    }
+  }
+  if (typeof raw === "string") {
+    return {
+      code: "FRONTEND_ERROR",
+      paktCode: null,
+      paktName: null,
+      message: raw,
+    };
+  }
+  return {
+    code: "FRONTEND_ERROR",
+    paktCode: null,
+    paktName: null,
+    message: "操作失败，请重试。",
+  };
+}
+
+function normalizeReport(raw: unknown): ExtractReport {
+  if (typeof raw !== "object" || raw === null) {
+    return { extracted: [], warnings: [] };
+  }
+  const candidate = raw as Partial<ExtractReport>;
+  const extracted: ExtractedEntry[] = Array.isArray(candidate.extracted)
+    ? candidate.extracted.map((entry) => ({
+        path: String(entry?.path ?? ""),
+        kind: String(entry?.kind ?? ""),
+        bytes: typeof entry?.bytes === "number" ? entry.bytes : 0,
+      }))
+    : [];
+  const warnings: ExtractWarning[] = Array.isArray(candidate.warnings)
+    ? candidate.warnings.map((warning) => ({
+        path: String(warning?.path ?? ""),
+        kind: String(warning?.kind ?? ""),
+        message: String(warning?.message ?? ""),
+      }))
+    : [];
+  return { extracted, warnings };
+}
+
+function normalizeExtractFailure(raw: unknown): ExtractFailure {
+  if (typeof raw === "object" && raw !== null) {
+    const candidate = raw as { error?: unknown; report?: unknown };
+    if ("error" in candidate && "report" in candidate) {
+      return {
+        error: normalizeError(candidate.error),
+        report: normalizeReport(candidate.report),
+      };
+    }
+  }
+  return {
+    error: normalizeError(raw),
+    report: { extracted: [], warnings: [] },
+  };
+}
+
+function errorTitle(error: BridgeError): string {
+  if (error.paktName === "E_UNLOCK_FAILED") {
+    return "解锁失败：口令不正确，或该归档需要口令";
+  }
+  switch (error.code) {
+    case "IO_ERROR":
+      return "文件读写失败";
+    case "INVALID_SELECTION":
+      return "不是可读取的归档文件";
+    case "SELECTION_NOT_FOUND":
+      return "文件选择已失效";
+    case "INVALID_DESTINATION":
+      return "目标位置不可用";
+    case "INVALID_REQUEST":
+      return "请求无效";
+    case "PASSWORD_REQUIRED":
+      return "需要归档口令";
+    case "CANCELLED":
+      return "操作已取消";
+    case "PAKT_ERROR":
+      return "PAKT 引擎拒绝该归档";
+    case "INTERNAL_ERROR":
+      return "内部状态异常";
+    default:
+      return "操作失败";
+  }
+}
+
+function errorCodeText(error: BridgeError): string {
+  const parts = [error.code];
+  if (error.paktCode !== null) {
+    parts.push(`0x${error.paktCode.toString(16).padStart(2, "0").toUpperCase()}`);
+  }
+  if (error.paktName) {
+    parts.push(error.paktName);
+  }
+  return parts.join(" · ");
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "—";
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let value = bytes;
+  let unitIndex = -1;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2)} ${units[unitIndex]}`;
+}
+
+function formatMtime(unixMs: number | null): string {
+  if (unixMs === null) {
+    return "—";
+  }
+  const date = new Date(unixMs);
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+function kindLabel(kind: string): string {
+  switch (kind) {
+    case "file":
+      return "文件";
+    case "directory":
+      return "目录";
+    default:
+      return "其他";
+  }
+}
+
+function policyLabel(policy: number, fallback: string): string {
+  if (policy === 1) {
+    return "portable（严格路径）";
+  }
+  if (policy === 0) {
+    return "loose（宽松路径）";
+  }
+  return fallback || `unknown (${policy})`;
+}
+
+function phaseLabel(phase: string | null): string {
+  switch (phase) {
+    case null:
+      return "准备中";
+    case "verify":
+      return "整档校验";
+    case "streamFile":
+      return "读取成员";
+    case "extract":
+      return "提取成员";
+    case "pack":
+      return "打包";
+    case "sign":
+      return "签名";
+    case "repair":
+      return "修复";
+    case "rekey":
+      return "换口令";
+    default:
+      return phase;
+  }
+}
+
+function createElement<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  if (className) {
+    element.className = className;
+  }
+  if (text !== undefined) {
+    element.textContent = text;
+  }
+  return element;
+}
+
+function setStateItem(
+  root: HTMLDivElement,
+  tone: "idle" | "ok" | "warn" | "bad",
+  value: string,
+  note: string,
+): void {
+  root.classList.remove("ok", "warn", "bad");
+  if (tone !== "idle") {
+    root.classList.add(tone);
+  }
+  const valueElement = root.querySelector<HTMLElement>(".state-value");
+  const noteElement = root.querySelector<HTMLElement>(".state-note");
+  if (valueElement) {
+    valueElement.textContent = value;
+  }
+  if (noteElement) {
+    noteElement.textContent = note;
+  }
+}
+
+function clearPassword(): void {
+  elements.passwordInput.value = "";
+}
+
+function activeHeader(): ArchiveHeader | null {
+  return state.opened?.header ?? state.probe?.header ?? null;
+}
+
+function setError(error: BridgeError | null): void {
+  state.error = error;
+}
+
+function resetExtractState(): void {
+  state.destination = null;
+  state.selectedPaths = new Set<string>();
+  state.extract = null;
+  state.extractFailure = null;
+  state.lastExtractAttempt = null;
+  state.pendingExtract = null;
+}
+
+function resetOperationState(): void {
+  state.operation = null;
+  state.cancelRequested = false;
+  state.pendingExtract = null;
+}
+
+function renderCapabilities(): void {
+  const capabilities = state.capabilities;
+  if (!capabilities) {
+    elements.capabilityList.replaceChildren(createElement("div", "muted", "桥接能力不可用。"));
+    elements.capabilityNote.textContent = "";
+    return;
+  }
+  elements.apiVersion.textContent = `${capabilities.apiVersion} · ${capabilities.phase}`;
+  const fragment = document.createDocumentFragment();
+  for (const format of capabilities.formats) {
+    const row = createElement("div", "capability-row");
+    const name = createElement("div", "capability-name", format.label);
+    const tags = createElement("div", "capability-tags");
+    tags.append(
+      createElement("span", `tag ${format.read ? "tag-on" : "tag-off"}`, format.read ? "读取" : "读取关闭"),
+      createElement("span", `tag ${format.list ? "tag-on" : "tag-off"}`, format.list ? "列表" : "列表关闭"),
+      createElement("span", `tag ${format.verify ? "tag-on" : "tag-off"}`, format.verify ? "整档校验" : "校验关闭"),
+      createElement(
+        "span",
+        `tag ${format.extractMember ? "tag-on" : "tag-off"}`,
+        format.extractMember ? "提取" : "提取关闭",
+      ),
+      createElement("span", `tag ${format.write ? "tag-on" : "tag-off"}`, format.write ? "写入" : "写入关闭"),
+    );
+    row.append(name, tags);
+    fragment.append(row);
+  }
+  elements.capabilityList.replaceChildren(fragment);
+  elements.capabilityNote.textContent = `${capabilities.formats[0]?.notes ?? ""}${capabilities.notes.length ? ` · ${capabilities.notes[0]}` : ""}`;
+}
+
+function renderFlags(header: ArchiveHeader): void {
+  const flags: HTMLSpanElement[] = [];
+  flags.push(
+    createElement("span", `chip ${header.plaintext ? "chip-plain" : "chip-locked"}`, header.plaintext ? "未加密" : "口令加密"),
+  );
+  if (header.signed) {
+    flags.push(createElement("span", "chip", "含签名块"));
+  }
+  if (header.fec) {
+    flags.push(createElement("span", "chip", "含 FEC"));
+  }
+  if (header.usedMirror) {
+    flags.push(createElement("span", "chip", "读取镜像超块"));
+  }
+  elements.archiveFlags.replaceChildren(...flags);
+}
+
+function renderHeaderMeta(header: ArchiveHeader): void {
+  const policyInfo = state.opened
+    ? policyLabel(state.opened.namePolicy, state.opened.namePolicyLabel)
+    : state.probe
+      ? "仅元数据（未认证）"
+      : "—";
+  const rows: Array<[string, string]> = [
+    ["格式", `${header.format} v${header.formatVersion}`],
+    ["密码套件", `#${header.suiteId} · ${header.suiteName}`],
+    ["结构策略", policyInfo],
+    ["世代 / 砖数", `${header.generation} / ${header.totalBricks} 块`],
+    ["密钥槽 / 标志", `${header.keySlotCount} 个 / 0x${header.flagsRaw.toString(16).padStart(2, "0")}`],
+    ["解码内存上限", `${header.maxDecoderMemKib} KiB`],
+    ["最大帧", formatBytes(header.maxFrameRaw)],
+    ["超块来源", header.usedMirror ? "镜像副本" : "主超块"],
+  ];
+  const fragment = document.createDocumentFragment();
+  for (const [key, value] of rows) {
+    fragment.append(createElement("dt", undefined, key), createElement("dd", undefined, value));
+  }
+  elements.headerMeta.replaceChildren(fragment);
+}
+
+function renderSelection(): void {
+  const selection = state.selection;
+  const header = activeHeader();
+  if (!selection) {
+    elements.selectionStatus.textContent = "未选择";
+    elements.selectionStatus.className = "status-tag";
+    elements.selectionEmpty.classList.remove("hidden");
+    elements.selectionContent.classList.add("hidden");
+    return;
+  }
+
+  elements.selectionEmpty.classList.add("hidden");
+  elements.selectionContent.classList.remove("hidden");
+  elements.fileName.textContent = selection.displayName;
+  elements.fileSize.textContent = `${formatBytes(selection.sizeBytes)} · 选择 ID ${selection.selectionId}`;
+
+  if (state.busy === "probing") {
+    elements.selectionStatus.textContent = "探测中";
+    elements.selectionStatus.className = "status-tag warn";
+  } else if (state.busy === "opening") {
+    elements.selectionStatus.textContent = "解锁中";
+    elements.selectionStatus.className = "status-tag warn";
+  } else if (state.busy === "verifying") {
+    elements.selectionStatus.textContent = "校验中";
+    elements.selectionStatus.className = "status-tag warn";
+  } else if (state.busy === "pickingDestination") {
+    elements.selectionStatus.textContent = "选择目标中";
+    elements.selectionStatus.className = "status-tag warn";
+  } else if (state.busy === "extracting") {
+    elements.selectionStatus.textContent = "提取中";
+    elements.selectionStatus.className = "status-tag warn";
+  } else if (state.opened) {
+    elements.selectionStatus.textContent = "已打开";
+    elements.selectionStatus.className = "status-tag ok";
+  } else if (state.probe?.requiresPassword) {
+    elements.selectionStatus.textContent = "需要口令";
+    elements.selectionStatus.className = "status-tag warn";
+  } else {
+    elements.selectionStatus.textContent = "读取中";
+    elements.selectionStatus.className = "status-tag";
+  }
+
+  if (header) {
+    renderFlags(header);
+    renderHeaderMeta(header);
+  } else {
+    elements.archiveFlags.replaceChildren();
+    elements.headerMeta.replaceChildren();
+  }
+
+  const isEncrypted = Boolean(state.probe?.requiresPassword || (state.opened && !state.opened.header.plaintext));
+  elements.passwordBlock.classList.toggle("hidden", !isEncrypted);
+  elements.unlockBtn.textContent = state.opened ? "按新口令重新解锁" : "解锁并读取目录";
+  elements.unlockBtn.disabled = state.busy !== null;
+
+  const canVerify = state.opened !== null && state.busy === null;
+  elements.verifyBtn.disabled = !canVerify;
+  elements.verifyBtn.textContent =
+    state.busy === "verifying" ? "校验中…" : state.verify ? "重新完整校验" : "整档校验";
+  elements.closeBtn.disabled = state.busy !== null;
+}
+
+function renderStates(): void {
+  const selection = state.selection;
+  const probe = state.probe;
+  const opened = state.opened;
+  const verify = state.verify;
+  const verifyError = state.verifyError;
+  const extract = state.extract;
+  const extractFailure = state.extractFailure;
+  const error = state.error;
+
+  if (!selection) {
+    setStateItem(elements.stateStructure, "idle", "未选择", "选择 .pakt 后读取未认证超块，再尝试解锁目录。");
+  } else if (opened) {
+    setStateItem(
+      elements.stateStructure,
+      "ok",
+      "结构通过（可打开）",
+      `name_policy=${opened.namePolicy}（${policyLabel(opened.namePolicy, opened.namePolicyLabel)}）。仅表示超块、目录、清单与跨表结构通过，不代表整档完整。`,
+    );
+  } else if (error && error.paktName === "E_UNLOCK_FAILED") {
+    setStateItem(
+      elements.stateStructure,
+      "warn",
+      "未解锁（元数据可读）",
+      "超块字段已读取但未认证；口令不正确或未提供口令，目录与清单尚未校验。",
+    );
+  } else if (error && !probe) {
+    setStateItem(elements.stateStructure, "bad", "元数据读取失败", "未通过超块解析；未解锁任何归档内容。");
+  } else if (error) {
+    setStateItem(elements.stateStructure, "bad", "打开失败", "解锁或结构校验未通过；不会展示未验证的成员列表。");
+  } else if (probe) {
+    if (probe.requiresPassword) {
+      setStateItem(
+        elements.stateStructure,
+        "warn",
+        "元数据可读（未认证）",
+        "仅解析尾部超块；输入口令解锁后才校验目录、清单与跨表结构。",
+      );
+    } else {
+      setStateItem(
+        elements.stateStructure,
+        "idle",
+        "元数据可读（未认证）",
+        "未加密归档；正在读取目录结构。",
+      );
+    }
+  } else {
+    setStateItem(elements.stateStructure, "idle", "探测中", "正在读取尾部超块字段。");
+  }
+
+  if (state.busy === "pickingDestination") {
+    setStateItem(
+      elements.stateMember,
+      "idle",
+      "等待选择目标文件夹",
+      "系统文件夹选择器由 Rust 后端打开；前端不会接触真实路径。",
+    );
+  } else if (state.busy === "extracting") {
+    const pending = state.pendingExtract;
+    const label =
+      pending?.mode === "selected"
+        ? `正在提取所选 ${pending.memberCount} 个文件…`
+        : "正在全部提取…";
+    setStateItem(
+      elements.stateMember,
+      "warn",
+      "读取并提取中…",
+      `${label}；进度与取消见上方进度面板。全部提取会先完成整档校验，所选提取只验证所选普通文件。`,
+    );
+  } else if (extract) {
+    const count = extract.report.extracted.length;
+    if (extract.mode === "full") {
+      setStateItem(
+        elements.stateMember,
+        "ok",
+        `全部提取完成（${count} 项）`,
+        "全部提取在写入前先完成整档校验；不会覆盖已有成员。签名信任仍未判定。",
+      );
+    } else {
+      setStateItem(
+        elements.stateMember,
+        "ok",
+        `所选成员已提取（${count} 项）`,
+        "仅验证并读取所选普通文件的砖 AEAD、大小与内容哈希；未执行整档校验。",
+      );
+    }
+  } else if (extractFailure) {
+    const count = extractFailure.report.extracted.length;
+    if (extractFailure.error.code === "CANCELLED") {
+      setStateItem(
+        elements.stateMember,
+        "warn",
+        count > 0 ? `已取消（保留 ${count} 项）` : "已取消",
+        count > 0
+          ? "取消前已解压的文件会保留在目标文件夹中；未写完的临时文件已清理。"
+          : "没有文件完成写入；未写完的临时文件已清理。",
+      );
+    } else {
+      setStateItem(
+        elements.stateMember,
+        "bad",
+        count > 0 ? `提取失败（已写入 ${count} 项）` : "提取失败",
+        `${errorTitle(extractFailure.error)}（${errorCodeText(extractFailure.error)}）；未覆盖已有成员，失败前已提交的成员保留在目标文件夹。`,
+      );
+    }
+  } else if (opened) {
+    setStateItem(
+      elements.stateMember,
+      "idle",
+      "未执行",
+      "列表打开不等于成员读取；提取所选普通文件或全部提取后更新此项（所选提取只验证所选成员）。",
+    );
+  } else {
+    setStateItem(elements.stateMember, "idle", "未执行", "先解锁并打开归档，再选择成员或全部提取。");
+  }
+
+  if (state.busy === "verifying") {
+    setStateItem(elements.stateVerify, "warn", "校验中…", "单线程顺序校验全部数据砖 AEAD、Merkle 根、FEC parity_mac、sb_mac 与签名块。");
+  } else if (state.busy === "extracting" && state.pendingExtract?.mode === "full") {
+    setStateItem(
+      elements.stateVerify,
+      "warn",
+      "全部提取中（含前置整档校验）",
+      "全部提取会在写入前先完成整档校验；进度见进度面板，完成前不显示“通过”。",
+    );
+  } else if (verify) {
+    setStateItem(
+      elements.stateVerify,
+      "ok",
+      "整档验证通过",
+      `已校验 ${verify.entriesVerified} 个成员，Merkle 根已重算；未校验外部期望根（external_root_checked=false）。`,
+    );
+  } else if (verifyError?.code === "CANCELLED") {
+    setStateItem(
+      elements.stateVerify,
+      "idle",
+      "已取消",
+      "取消请求在砖边界生效；没有产生“整档验证通过”的结论。",
+    );
+  } else if (verifyError) {
+    setStateItem(
+      elements.stateVerify,
+      "bad",
+      "整档校验失败",
+      `${errorTitle(verifyError)}（${errorCodeText(verifyError)}）；不会把失败或部分校验显示为通过。`,
+    );
+  } else if (extract?.mode === "full") {
+    setStateItem(
+      elements.stateVerify,
+      "ok",
+      "整档验证通过（提取前置）",
+      "全部提取在写入前完成整档校验（含 Merkle 根）；未展示独立签名指纹。",
+    );
+  } else if (opened) {
+    setStateItem(
+      elements.stateVerify,
+      "idle",
+      "未执行",
+      "点击“整档校验”验证全部砖 AEAD、Merkle 根、FEC parity_mac、sb_mac 与签名块。",
+    );
+  } else {
+    setStateItem(elements.stateVerify, "idle", "未执行", "先解锁并打开归档，再执行整档校验。");
+  }
+
+  if (verify?.signatureFingerprintHex) {
+    setStateItem(
+      elements.stateSignature,
+      "warn",
+      "签名有效 · 信任未判定",
+      `签名块验证通过，密钥指纹 ${verify.signatureFingerprintHex.slice(0, 16)}…；当前未配置可信公钥来源，无法确认发布者身份。`,
+    );
+  } else if (verify) {
+    setStateItem(elements.stateSignature, "idle", "无签名块", "归档没有附带签名块。");
+  } else if (extract?.mode === "full" && (opened?.header.signed || probe?.header.signed)) {
+    setStateItem(
+      elements.stateSignature,
+      "warn",
+      "存在签名 · 信任未判定",
+      "全部提取已随前置校验验证签名；当前未确认签名来源是否可信。",
+    );
+  } else if (opened?.header.signed || probe?.header.signed) {
+    setStateItem(
+      elements.stateSignature,
+      "warn",
+      "存在签名 · 尚未整档校验",
+      "归档包含签名块，需完成整档校验后才能确认签名是否有效。",
+    );
+  } else {
+    setStateItem(elements.stateSignature, "idle", "未发现签名", "签名是否有效与发布者身份分开判断。");
+  }
+}
+
+function renderExtractionControls(): void {
+  const opened = state.opened;
+  elements.extractBar.classList.toggle("hidden", !opened);
+  if (!opened) {
+    return;
+  }
+  const filePaths = opened.entries.filter((entry) => entry.kindCode === 1).map((entry) => entry.path);
+  const filePathSet = new Set(filePaths);
+  for (const selected of Array.from(state.selectedPaths)) {
+    if (!filePathSet.has(selected)) {
+      state.selectedPaths.delete(selected);
+    }
+  }
+  const selectedCount = state.selectedPaths.size;
+  const busy = state.busy !== null;
+  elements.selectionCount.textContent = `已选 ${selectedCount} / ${filePaths.length} 个文件`;
+  elements.selectAllBtn.disabled = busy || filePaths.length === 0 || selectedCount === filePaths.length;
+  elements.clearSelectionBtn.disabled = busy || selectedCount === 0;
+  elements.extractAllBtn.disabled = busy;
+  elements.extractSelectedBtn.disabled = busy || selectedCount === 0;
+  elements.extractAllBtn.textContent =
+    state.busy === "extracting" && state.pendingExtract?.mode === "full" ? "全部提取中…" : "全部提取…";
+  elements.extractSelectedBtn.textContent =
+    state.busy === "extracting" && state.pendingExtract?.mode === "selected"
+      ? "提取所选中…"
+      : `提取所选 (${selectedCount})…`;
+  elements.destinationLabel.textContent = state.destination
+    ? `上次目标：${state.destination.displayName}（每次提取重新选择）`
+    : "目标：每次提取时选择文件夹";
+}
+
+function renderTable(): void {
+  const selection = state.selection;
+  const opened = state.opened;
+
+  elements.archiveTitle.textContent = selection?.displayName ?? "尚未打开归档";
+  elements.searchInput.disabled = !opened || state.busy !== null;
+
+  if (!opened) {
+    elements.archiveView.classList.add("hidden");
+    elements.verifyResult.classList.add("hidden");
+    elements.extractBar.classList.add("hidden");
+    elements.entryCount.textContent = "0 项";
+    elements.loadingState.classList.toggle("hidden", state.busy === null);
+
+    if (state.busy === "picking") {
+      elements.emptyState.classList.add("hidden");
+      elements.loadingState.classList.remove("hidden");
+      elements.loadingTitle.textContent = "等待选择文件…";
+      elements.loadingNote.textContent = "系统文件选择器由 Rust 后端打开；前端不会接触任意文件路径。";
+    } else if (state.busy === "probing") {
+      elements.emptyState.classList.add("hidden");
+      elements.loadingState.classList.remove("hidden");
+      elements.loadingTitle.textContent = "读取未认证元数据…";
+      elements.loadingNote.textContent = "仅解析尾部超块；尚未解锁或校验整档。";
+    } else if (state.busy === "opening") {
+      elements.emptyState.classList.add("hidden");
+      elements.loadingState.classList.remove("hidden");
+      elements.loadingTitle.textContent = "解锁并读取目录…";
+      elements.loadingNote.textContent = state.probe?.requiresPassword
+        ? "正在用口令解锁密钥槽并校验目录、清单与跨表规则。"
+        : "正在校验目录、清单与跨表规则；不进行整档数据砖校验。";
+    } else {
+      elements.loadingState.classList.add("hidden");
+      elements.emptyState.classList.remove("hidden");
+      if (selection && state.probe?.requiresPassword) {
+        elements.emptyState.querySelector("h2")!.textContent = "该归档已加密，请先输入口令";
+        elements.emptyState.querySelector("p")!.textContent =
+          "在左侧“当前归档”输入口令后点击“解锁并读取目录”。口令仅保留在当前页面内存，不写入磁盘或日志。";
+      } else if (selection && state.probe) {
+        elements.emptyState.querySelector("h2")!.textContent = "等待解锁归档";
+        elements.emptyState.querySelector("p")!.textContent = "归档元数据可读；请查看左侧状态并重试。";
+      } else if (selection) {
+        elements.emptyState.querySelector("h2")!.textContent = "等待读取归档";
+        elements.emptyState.querySelector("p")!.textContent = "文件已选择，但尚未取得成员列表。可查看左侧错误或重新选择文件。";
+      } else {
+        elements.emptyState.querySelector("h2")!.textContent = "选择一个 .pakt 归档开始";
+        elements.emptyState.querySelector("p")!.textContent =
+          "浏览和校验 .pakt 归档，支持全部或所选文件解压。目前仅支持 .pakt 格式。";
+      }
+    }
+    return;
+  }
+
+  elements.emptyState.classList.add("hidden");
+  elements.loadingState.classList.add("hidden");
+  elements.archiveView.classList.remove("hidden");
+
+  const entries = opened.entries;
+  const query = state.search.trim().toLowerCase();
+  const filtered = query === "" ? entries : entries.filter((entry) => entry.path.toLowerCase().includes(query));
+  elements.entryCount.textContent = query === "" ? `${entries.length} 项` : `${filtered.length} / ${entries.length} 项`;
+
+  const rows = document.createDocumentFragment();
+  if (filtered.length === 0) {
+    const row = createElement("tr", "empty-filter-row");
+    const cell = createElement("td", undefined, query === "" ? "归档中没有成员。" : "没有匹配筛选条件的成员。");
+    cell.colSpan = 7;
+    row.append(cell);
+    rows.append(row);
+  } else {
+    for (const entry of filtered) {
+      const row = document.createElement("tr");
+      row.dataset.index = String(entry.index);
+
+      const selectCell = createElement("td", "select-cell");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = state.selectedPaths.has(entry.path);
+      checkbox.disabled = entry.kindCode !== 1 || state.busy !== null;
+      checkbox.setAttribute("aria-label", `选择 ${entry.path}`);
+      if (entry.kindCode !== 1) {
+        checkbox.title = "目录仅随全部提取处理";
+      }
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) {
+          state.selectedPaths.add(entry.path);
+        } else {
+          state.selectedPaths.delete(entry.path);
+        }
+        renderExtractionControls();
+      });
+      selectCell.append(checkbox);
+
+      const pathCell = createElement("td", "path-cell", entry.path);
+      pathCell.title = entry.path;
+
+      const kindCell = document.createElement("td");
+      kindCell.append(createElement("span", `kind-badge ${entry.kind}`, kindLabel(entry.kind)));
+
+      const sizeCell = createElement("td", "num-cell", formatBytes(entry.size));
+      const modeCell = createElement("td", "mono", entry.mode);
+      const timeCell = createElement("td", undefined, formatMtime(entry.mtimeUnixMs));
+      const hashCell = createElement(
+        "td",
+        entry.hasContentHash ? undefined : "muted-cell",
+        entry.hasContentHash ? "有" : "无",
+      );
+      row.append(selectCell, pathCell, kindCell, sizeCell, modeCell, timeCell, hashCell);
+      rows.append(row);
+    }
+  }
+  elements.entryRows.replaceChildren(rows);
+  elements.tableSummary.textContent = `策略 ${policyLabel(opened.namePolicy, opened.namePolicyLabel)} · 共 ${entries.length} 个成员 · 大小为清单声明值，读取/提取前不视为已逐成员验证`;
+  elements.operationId.textContent = `operation ${opened.operationId}`;
+}
+
+function renderProgress(): void {
+  const active = state.busy === "verifying" || state.busy === "extracting";
+  elements.progressPanel.classList.toggle("hidden", !active);
+  if (!active) {
+    elements.progressTrack.classList.remove("indeterminate");
+    elements.progressFill.style.width = "0%";
+    return;
+  }
+
+  const expectedKind: OperationKind = state.busy === "verifying" ? "verify" : "extract";
+  const operation =
+    state.operation && state.operation.kind === expectedKind ? state.operation : null;
+  const pending = state.pendingExtract;
+
+  let title = "正在整档校验";
+  if (expectedKind === "extract") {
+    title =
+      pending?.mode === "selected"
+        ? `正在提取所选 ${pending.memberCount} 个文件`
+        : "正在全部提取";
+  }
+  const phase = operation?.phase ?? null;
+  let detail = "准备中…";
+  let percent: number | null = null;
+
+  if (operation) {
+    if (phase === "verify") {
+      if (operation.totalBricks !== null && operation.totalBricks > 0) {
+        percent = Math.min(100, (operation.completedBricks / operation.totalBricks) * 100);
+        detail = `${operation.completedBricks} / ${operation.totalBricks} 砖`;
+      } else {
+        detail = `${operation.completedBricks} 砖`;
+      }
+    } else if (phase === "streamFile" || phase === "extract") {
+      if (operation.totalBytes !== null && operation.totalBytes > 0) {
+        percent = Math.min(100, (operation.processedBytes / operation.totalBytes) * 100);
+        detail = `${formatBytes(operation.processedBytes)} / ${formatBytes(operation.totalBytes)}`;
+      } else if (operation.totalBytes === 0) {
+        percent = 100;
+        detail = "0 B（空文件/目录）";
+      } else {
+        detail = formatBytes(operation.processedBytes);
+      }
+    } else if (phase === null) {
+      detail = "准备中…";
+    } else {
+      detail = formatBytes(operation.processedBytes);
+    }
+  }
+
+  elements.progressTitle.textContent = phase ? `${title} · ${phaseLabel(phase)}` : title;
+  elements.progressDetail.textContent = detail;
+  elements.progressTrack.classList.toggle("indeterminate", percent === null);
+  elements.progressFill.style.width = percent === null ? "35%" : `${percent.toFixed(1)}%`;
+  const operationPrefix = operation ? `任务 ${operation.operationId} · ` : "";
+  elements.progressNote.textContent = `${operationPrefix}点击取消后，当前文件或当前数据块处理完即停止；已解压的文件会保留，未写完的临时文件会被清理。`;
+  elements.cancelOperationBtn.disabled = !operation || state.cancelRequested;
+  elements.cancelOperationBtn.textContent = state.cancelRequested ? "正在取消…" : "取消";
+}
+
+function renderExtractReport(): void {
+  const success = state.extract;
+  const failure = state.extractFailure;
+  if (!success && !failure) {
+    elements.extractResult.classList.add("hidden");
+    return;
+  }
+  elements.extractResult.classList.remove("hidden");
+
+  const report = success ? success.report : failure!.report;
+  const attempt = state.lastExtractAttempt;
+  const mode: ExtractMode = success?.mode ?? attempt?.mode ?? "selected";
+  const memberCount = success?.requestedMemberCount ?? attempt?.memberCount ?? 0;
+  const destinationName = attempt?.destinationName ?? state.destination?.displayName ?? "—";
+  const operationId = success?.operationId ?? attempt?.operationId ?? "—";
+
+  if (success) {
+    elements.extractBadge.textContent = "提取完成";
+    elements.extractBadge.className = "status-tag ok";
+  } else if (failure!.error.code === "CANCELLED") {
+    elements.extractBadge.textContent = "已取消（保留部分结果）";
+    elements.extractBadge.className = "status-tag warn";
+  } else {
+    elements.extractBadge.textContent = "提取失败";
+    elements.extractBadge.className = "status-tag bad";
+  }
+
+  const body = document.createDocumentFragment();
+  if (failure) {
+    let message: string;
+    if (failure.error.code === "CANCELLED") {
+      message = "操作已取消。取消前已解压的文件会保留在目标文件夹中；未写完的临时文件已清理。";
+    } else if (failure.error.code === "PAKT_ERROR" && failure.error.paktName === "E_PATH") {
+      message = `目标位置存在同名文件或目录，提取不会覆盖已有成员（E_PATH）；失败前已写入的成员保留在目标文件夹。`;
+    } else {
+      message = `${errorTitle(failure.error)}：${failure.error.message}（${errorCodeText(failure.error)}）。失败前已写入的成员保留在目标文件夹。`;
+    }
+    body.append(createElement("p", "extract-message", message));
+  }
+
+  const grid = createElement("dl", "verify-grid");
+  const rows: Array<[string, string, string?]> = [
+    ["操作 ID", operationId, operationId === "—" ? undefined : "mono"],
+    [
+      "模式",
+      mode === "full"
+        ? "全部提取（写入前整档校验）"
+        : `所选普通文件提取（${memberCount || report.extracted.length} 个）`,
+    ],
+    ["目标文件夹", destinationName],
+    ["已写入成员", `${report.extracted.length} 项`],
+    ["元数据警告", `${report.warnings.length} 条`],
+  ];
+  for (const [key, value, className] of rows) {
+    const dt = createElement("dt", undefined, key);
+    const dd = createElement("dd", className, value);
+    grid.append(dt, dd);
+  }
+  body.append(grid);
+
+  if (report.extracted.length > 0) {
+    body.append(createElement("div", "extract-section-title", `已写入目标（${report.extracted.length} 项）`));
+    const list = createElement("ul", "extract-list");
+    const limit = 60;
+    for (const entry of report.extracted.slice(0, limit)) {
+      const item = document.createElement("li");
+      const meta =
+        entry.kind === "file" ? `${kindLabel(entry.kind)} · ${formatBytes(entry.bytes)}` : kindLabel(entry.kind);
+      item.append(createElement("span", "entry-path", entry.path), createElement("span", "entry-meta", meta));
+      list.append(item);
+    }
+    if (report.extracted.length > limit) {
+      const item = document.createElement("li");
+      item.append(
+        createElement(
+          "span",
+          "entry-meta",
+          `其余 ${report.extracted.length - limit} 项已写入目标，不在此逐项列出。`,
+        ),
+      );
+      list.append(item);
+    }
+    body.append(list);
+  }
+
+  if (report.warnings.length > 0) {
+    body.append(createElement("div", "extract-section-title", `元数据恢复警告（${report.warnings.length} 条）`));
+    const list = createElement("ul", "extract-list warnings");
+    const limit = 30;
+    for (const warning of report.warnings.slice(0, limit)) {
+      const item = document.createElement("li");
+      item.append(
+        createElement("span", "entry-path", warning.path),
+        createElement("span", "entry-meta", warning.message),
+      );
+      list.append(item);
+    }
+    if (report.warnings.length > limit) {
+      const item = document.createElement("li");
+      item.append(
+        createElement(
+          "span",
+          "entry-meta",
+          `其余 ${report.warnings.length - limit} 条警告不在此逐项列出。`,
+        ),
+      );
+      list.append(item);
+    }
+    body.append(list);
+  }
+
+  const boundaryNote = success
+    ? "全部提取会先完成整档校验再写入；所选提取只校验所选的文件。已有同名文件不会被覆盖。文件修改时间等元数据恢复失败不影响文件内容。"
+    : failure!.error.code === "CANCELLED"
+      ? "取消在数据块或文件边界生效，不会中断正在写入的文件。已解压的文件会保留，且不支持续传；未写完的临时文件会被清理。"
+      : "每个文件先写入同目录临时文件，写完后才移入目标位置，不会留下半截文件。已解压的文件会保留，已有同名文件不会被覆盖。";
+  body.append(createElement("p", "verify-note", boundaryNote));
+  elements.extractBody.replaceChildren(body);
+}
+
+function renderVerifyReport(): void {
+  const verify = state.verify;
+  const verifyError = state.verifyError;
+  const opened = state.opened;
+  if (!opened || (!verify && !verifyError)) {
+    elements.verifyResult.classList.add("hidden");
+    return;
+  }
+  elements.verifyResult.classList.remove("hidden");
+
+  if (verifyError) {
+    const cancelled = verifyError.code === "CANCELLED";
+    elements.verifyBadge.textContent = cancelled ? "已取消" : "校验失败";
+    elements.verifyBadge.className = `status-tag ${cancelled ? "warn" : "bad"}`;
+    const message = createElement(
+      "p",
+      "verify-note",
+      cancelled
+        ? "整档校验已取消。本次校验未完成，不显示为通过。"
+        : `${errorTitle(verifyError)}：${verifyError.message}（${errorCodeText(verifyError)}）。校验未通过时不显示“整档验证通过”。`,
+    );
+    elements.verifyBody.replaceChildren(message);
+    return;
+  }
+
+  if (!verify) {
+    elements.verifyResult.classList.add("hidden");
+    return;
+  }
+
+  elements.verifyBadge.textContent = "整档验证通过";
+  elements.verifyBadge.className = "status-tag ok";
+  const grid = createElement("dl", "verify-grid");
+  const rows: Array<[string, string, string?]> = [
+    ["操作 ID", verify.operationId, "mono"],
+    ["已验证成员", `${verify.entriesVerified} 个`],
+    ["Merkle 根", verify.merkleRootHex, "hash"],
+    ["超块来源", verify.usedMirror ? "镜像副本" : "主超块"],
+    ["名称策略", `${verify.namePolicy} · ${policyLabel(verify.namePolicy, verify.namePolicyLabel)}`],
+    ["签名指纹", verify.signatureFingerprintHex ?? "无签名块", verify.signatureFingerprintHex ? "hash" : undefined],
+    ["签名信任", "未判定（未配置可信公钥）"],
+    ["外部期望根", verify.externalRootChecked ? "已核对" : "未执行（未提供外部根）"],
+  ];
+  for (const [key, value, className] of rows) {
+    const dt = createElement("dt", undefined, key);
+    const dd = createElement("dd", className, value);
+    grid.append(dt, dd);
+  }
+  const note = createElement(
+    "p",
+    "verify-note",
+    "整档验证通过表示全部数据块、Merkle 根与签名验证均已通过。当前未配置可信的签名公钥来源，因此签名验证通过不代表文件发布者身份已确认。",
+  );
+  elements.verifyBody.replaceChildren(grid, note);
+}
+
+function renderErrorBanner(): void {
+  const error = state.error;
+  if (!error) {
+    elements.errorBanner.classList.add("hidden");
+    return;
+  }
+  elements.errorBanner.classList.remove("hidden");
+  elements.errorTitle.textContent = errorTitle(error);
+  elements.errorMessage.textContent = error.message;
+  elements.errorCode.textContent = errorCodeText(error);
+}
+
+function render(): void {
+  renderCapabilities();
+  renderErrorBanner();
+  renderSelection();
+  renderStates();
+  renderTable();
+  renderExtractionControls();
+  renderProgress();
+  renderExtractReport();
+  renderVerifyReport();
+  const busy = state.busy !== null;
+  for (const button of elements.pickButtons) {
+    button.disabled = busy;
+  }
+}
+
+function handleOperationEvent(event: OperationEvent): void {
+  const expectedKind: OperationKind | null =
+    state.busy === "verifying" ? "verify" : state.busy === "extracting" ? "extract" : null;
+  if (!expectedKind || event.kind !== expectedKind) {
+    return;
+  }
+  if (state.operation === null) {
+    if (event.phase !== null) {
+      return;
+    }
+    state.operation = {
+      operationId: event.operationId,
+      kind: expectedKind,
+      phase: null,
+      completedBricks: 0,
+      totalBricks: null,
+      processedBytes: 0,
+      totalBytes: null,
+    };
+  } else if (state.operation.operationId !== event.operationId) {
+    return;
+  }
+  state.operation.phase = event.phase;
+  state.operation.completedBricks = event.completedBricks;
+  state.operation.totalBricks = event.totalBricks;
+  state.operation.processedBytes = event.processedBytes;
+  state.operation.totalBytes = event.totalBytes;
+  if (expectedKind === "extract" && state.lastExtractAttempt && !state.lastExtractAttempt.operationId) {
+    state.lastExtractAttempt.operationId = event.operationId;
+  }
+  renderProgress();
+}
+
+let operationEventsAvailable = false;
+let operationListenerReady: Promise<void> = Promise.resolve();
+
+async function setupOperationListener(): Promise<void> {
+  await listen<OperationEvent>("opakt-operation", (event) => {
+    handleOperationEvent(event.payload);
+  });
+  operationEventsAvailable = true;
+}
+
+async function pickArchive(): Promise<void> {
+  if (state.busy) {
+    return;
+  }
+  state.busy = "picking";
+  setError(null);
+  render();
+  try {
+    const selection = await invoke<Selection | null>("opakt_pick_archive");
+    if (!selection) {
+      state.busy = null;
+      render();
+      return;
+    }
+    state.selection = selection;
+    state.probe = null;
+    state.opened = null;
+    state.verify = null;
+    state.verifyError = null;
+    resetExtractState();
+    resetOperationState();
+    state.search = "";
+    elements.searchInput.value = "";
+    clearPassword();
+    state.busy = "probing";
+    render();
+    await probeSelectedArchive();
+  } catch (raw) {
+    state.busy = null;
+    setError(normalizeError(raw));
+    render();
+  }
+}
+
+async function probeSelectedArchive(): Promise<void> {
+  const selection = state.selection;
+  if (!selection) {
+    state.busy = null;
+    render();
+    return;
+  }
+  try {
+    const probe = await invoke<ProbeArchive>("opakt_probe_archive", {
+      selectionId: selection.selectionId,
+    });
+    state.probe = probe;
+    if (!probe.requiresPassword) {
+      await openSelectedArchive();
+      return;
+    }
+    state.busy = null;
+    render();
+    elements.passwordInput.focus();
+  } catch (raw) {
+    state.busy = null;
+    setError(normalizeError(raw));
+    render();
+  }
+}
+
+async function openSelectedArchive(): Promise<void> {
+  const selection = state.selection;
+  if (
+    !selection ||
+    state.busy === "opening" ||
+    state.busy === "verifying" ||
+    state.busy === "extracting" ||
+    state.busy === "picking" ||
+    state.busy === "pickingDestination"
+  ) {
+    return;
+  }
+  state.busy = "opening";
+  setError(null);
+  state.verify = null;
+  state.verifyError = null;
+  resetExtractState();
+  resetOperationState();
+  render();
+  try {
+    const password = elements.passwordInput.value.length > 0 ? elements.passwordInput.value : null;
+    const opened = await invoke<OpenArchive>("opakt_open_archive", {
+      selectionId: selection.selectionId,
+      password,
+    });
+    state.opened = opened;
+    state.busy = null;
+    render();
+    elements.searchInput.focus();
+  } catch (raw) {
+    const error = normalizeError(raw);
+    state.opened = null;
+    state.busy = null;
+    resetExtractState();
+    resetOperationState();
+    setError(error);
+    render();
+    if (error.paktName === "E_UNLOCK_FAILED") {
+      elements.passwordInput.focus();
+      elements.passwordInput.select();
+    }
+  }
+}
+
+async function verifySelectedArchive(): Promise<void> {
+  const selection = state.selection;
+  const opened = state.opened;
+  if (!selection || !opened || state.busy) {
+    return;
+  }
+  if (!opened.header.plaintext && elements.passwordInput.value.length === 0) {
+    setError({
+      code: "PASSWORD_REQUIRED",
+      paktCode: null,
+      paktName: null,
+      message: "该归档使用口令加密；请先在左侧输入口令，再执行整档校验。",
+    });
+    render();
+    elements.passwordInput.focus();
+    return;
+  }
+  state.busy = "verifying";
+  resetOperationState();
+  setError(null);
+  state.verify = null;
+  state.verifyError = null;
+  render();
+  await operationListenerReady;
+  if (!operationEventsAvailable) {
+    state.busy = null;
+    render();
+    return;
+  }
+  try {
+    const password = elements.passwordInput.value.length > 0 ? elements.passwordInput.value : null;
+    const verify = await invoke<VerifyArchive>("opakt_verify_archive", {
+      selectionId: selection.selectionId,
+      password,
+    });
+    state.verify = verify;
+    state.verifyError = null;
+    state.busy = null;
+    resetOperationState();
+    render();
+  } catch (raw) {
+    const error = normalizeError(raw);
+    state.verifyError = error;
+    state.busy = null;
+    resetOperationState();
+    if (error.code === "CANCELLED") {
+      setError(null);
+    } else {
+      setError(error);
+    }
+    render();
+  }
+}
+
+async function extractSelectedArchive(mode: ExtractMode): Promise<void> {
+  const selection = state.selection;
+  const opened = state.opened;
+  if (!selection || !opened || state.busy) {
+    return;
+  }
+  if (!opened.header.plaintext && elements.passwordInput.value.length === 0) {
+    setError({
+      code: "PASSWORD_REQUIRED",
+      paktCode: null,
+      paktName: null,
+      message: "该归档使用口令加密；请先在左侧输入口令，再执行提取。",
+    });
+    render();
+    elements.passwordInput.focus();
+    return;
+  }
+  const members =
+    mode === "selected"
+      ? opened.entries
+          .filter((entry) => entry.kindCode === 1 && state.selectedPaths.has(entry.path))
+          .map((entry) => entry.path)
+      : [];
+  if (mode === "selected" && members.length === 0) {
+    return;
+  }
+
+  state.busy = "pickingDestination";
+  state.pendingExtract = { mode, memberCount: members.length };
+  setError(null);
+  render();
+  await operationListenerReady;
+  if (!operationEventsAvailable) {
+    state.busy = null;
+    state.pendingExtract = null;
+    render();
+    return;
+  }
+
+  try {
+    const destination = await invoke<Destination | null>("opakt_pick_destination");
+    if (!destination) {
+      state.busy = null;
+      state.pendingExtract = null;
+      render();
+      return;
+    }
+    state.destination = destination;
+    state.busy = "extracting";
+    state.operation = null;
+    state.cancelRequested = false;
+    state.extract = null;
+    state.extractFailure = null;
+    if (mode === "full") {
+      state.verifyError = null;
+    }
+    state.lastExtractAttempt = {
+      mode,
+      memberCount: members.length,
+      destinationName: destination.displayName,
+      operationId: null,
+    };
+    render();
+    try {
+      const password = elements.passwordInput.value.length > 0 ? elements.passwordInput.value : null;
+      const result = await invoke<ExtractArchive>("opakt_extract_archive", {
+        selectionId: selection.selectionId,
+        password,
+        destinationId: destination.destinationId,
+        members,
+      });
+      state.extract = result;
+      state.extractFailure = null;
+      if (state.lastExtractAttempt) {
+        state.lastExtractAttempt.operationId = result.operationId;
+      }
+      state.busy = null;
+      resetOperationState();
+      setError(null);
+      render();
+    } catch (raw) {
+      const failure = normalizeExtractFailure(raw);
+      state.extract = null;
+      state.extractFailure = failure;
+      state.busy = null;
+      resetOperationState();
+      if (failure.error.code === "CANCELLED") {
+        setError(null);
+      } else {
+        setError(failure.error);
+      }
+      render();
+    }
+  } catch (raw) {
+    state.busy = null;
+    resetOperationState();
+    setError(normalizeError(raw));
+    render();
+  }
+}
+
+async function cancelCurrentOperation(): Promise<void> {
+  const operation = state.operation;
+  if (!operation?.operationId || state.cancelRequested) {
+    return;
+  }
+  state.cancelRequested = true;
+  renderProgress();
+  try {
+    await invoke<boolean>("opakt_cancel_operation", { operationId: operation.operationId });
+  } catch (raw) {
+    state.cancelRequested = false;
+    setError(normalizeError(raw));
+    renderProgress();
+  }
+}
+
+function selectAllFiles(): void {
+  const opened = state.opened;
+  if (!opened || state.busy) {
+    return;
+  }
+  for (const entry of opened.entries) {
+    if (entry.kindCode === 1) {
+      state.selectedPaths.add(entry.path);
+    }
+  }
+  renderTable();
+  renderExtractionControls();
+}
+
+function clearSelectedFiles(): void {
+  if (state.busy) {
+    return;
+  }
+  state.selectedPaths.clear();
+  renderTable();
+  renderExtractionControls();
+}
+
+function closeArchive(): void {
+  if (state.busy) {
+    return;
+  }
+  state.selection = null;
+  state.probe = null;
+  state.opened = null;
+  state.verify = null;
+  state.verifyError = null;
+  state.error = null;
+  resetExtractState();
+  resetOperationState();
+  state.search = "";
+  elements.searchInput.value = "";
+  clearPassword();
+  render();
+}
+
+function applySearch(): void {
+  state.search = elements.searchInput.value;
+  renderTable();
+}
+
+async function loadCapabilities(): Promise<void> {
+  try {
+    state.capabilities = await invoke<Capabilities>("opakt_capabilities");
+  } catch (raw) {
+    state.capabilities = null;
+    setError({
+      code: "BRIDGE_UNAVAILABLE",
+      paktCode: null,
+      paktName: null,
+      message: `无法连接 Opakt 桥接层：${normalizeError(raw).message}`,
+    });
+  }
+  render();
+}
+
+function attachEvents(): void {
+  for (const button of elements.pickButtons) {
+    button.addEventListener("click", () => {
+      void pickArchive();
+    });
+  }
+  elements.dismissError.addEventListener("click", () => {
+    setError(null);
+    render();
+  });
+  elements.unlockBtn.addEventListener("click", () => {
+    void openSelectedArchive();
+  });
+  elements.verifyBtn.addEventListener("click", () => {
+    void verifySelectedArchive();
+  });
+  elements.extractAllBtn.addEventListener("click", () => {
+    void extractSelectedArchive("full");
+  });
+  elements.extractSelectedBtn.addEventListener("click", () => {
+    void extractSelectedArchive("selected");
+  });
+  elements.selectAllBtn.addEventListener("click", () => {
+    selectAllFiles();
+  });
+  elements.clearSelectionBtn.addEventListener("click", () => {
+    clearSelectedFiles();
+  });
+  elements.cancelOperationBtn.addEventListener("click", () => {
+    void cancelCurrentOperation();
+  });
+  elements.closeBtn.addEventListener("click", () => {
+    closeArchive();
+  });
+  elements.clearPasswordBtn.addEventListener("click", () => {
+    clearPassword();
+    elements.passwordInput.focus();
+  });
+  elements.passwordInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (state.opened) {
+        void verifySelectedArchive();
+      } else {
+        void openSelectedArchive();
+      }
+    }
+  });
+  elements.searchInput.addEventListener("input", () => {
+    applySearch();
+  });
+}
+
+attachEvents();
+render();
+void loadCapabilities();
+operationListenerReady = setupOperationListener().catch((raw) => {
+  operationEventsAvailable = false;
+  setError({
+    code: "BRIDGE_UNAVAILABLE",
+    paktCode: null,
+    paktName: null,
+    message: `无法订阅操作进度事件：${normalizeError(raw).message}`,
+  });
+  render();
+});
+
+// ── 表现层辅助逻辑：主题外观、视觉效果分级、指针光效与截断提示 ──
+
+type ThemeMode = "system" | "light" | "dark";
+
+function setupVisualTheme(): void {
+  const button = document.getElementById("theme-toggle") as HTMLButtonElement | null;
+  const menu = document.getElementById("theme-menu");
+  const systemState = document.getElementById("theme-system-state");
+  if (!button || !menu) {
+    return;
+  }
+
+  const STORAGE_KEY = "opakt-theme-mode";
+  const systemMedia = window.matchMedia("(prefers-color-scheme: dark)");
+  const optionButtons = Array.from(menu.querySelectorAll<HTMLButtonElement>("[data-theme-mode]"));
+
+  const parseMode = (raw: string | null): ThemeMode => {
+    if (raw === "light" || raw === "dark") {
+      return raw;
+    }
+    return "system";
+  };
+
+  let mode: ThemeMode = "system";
+  try {
+    // 清理早期「纸 / 墨」双主题遗留键，统一使用三档主题偏好。
+    window.localStorage.removeItem("opakt-ui-theme");
+    mode = parseMode(window.localStorage.getItem(STORAGE_KEY));
+  } catch {
+    // 存储不可用时仅在当前会话内记忆。
+  }
+
+  const effectiveScheme = (m: ThemeMode): "light" | "dark" =>
+    m === "system" ? (systemMedia.matches ? "dark" : "light") : m;
+
+  const syncNativeWindowTheme = (m: ThemeMode): void => {
+    // 原生标题栏与窗口底色同步失败（例如纯浏览器预览或测试 mock）不影响网页主题。
+    void invoke<void>("opakt_set_theme", { preference: m }).catch(() => {});
+  };
+
+  const apply = (next: ThemeMode, persist: boolean): void => {
+    mode = next;
+    document.documentElement.dataset.theme = next;
+
+    const iconSys = button.querySelector(".theme-icon-system");
+    const iconLight = button.querySelector(".theme-icon-light");
+    const iconDark = button.querySelector(".theme-icon-dark");
+    iconSys?.classList.toggle("hidden", next !== "system");
+    iconLight?.classList.toggle("hidden", next !== "light");
+    iconDark?.classList.toggle("hidden", next !== "dark");
+
+    for (const option of optionButtons) {
+      const optionMode = option.dataset.themeMode;
+      option.setAttribute("aria-checked", optionMode === next ? "true" : "false");
+    }
+
+    if (systemState) {
+      systemState.textContent = systemMedia.matches ? "当前深色" : "当前浅色";
+    }
+    const schemeLabel = effectiveScheme(next) === "dark" ? "深色" : "浅色";
+    button.title = next === "system" ? `主题：跟随系统（当前${schemeLabel}）` : `主题：${schemeLabel}`;
+
+    if (persist) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, next);
+      } catch {
+        // 忽略持久化失败。
+      }
+    }
+    syncNativeWindowTheme(next);
+  };
+
+  const closeMenu = (restoreFocus: boolean): void => {
+    menu.classList.add("hidden");
+    button.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      button.focus();
+    }
+  };
+
+  const openMenu = (): void => {
+    menu.classList.remove("hidden");
+    button.setAttribute("aria-expanded", "true");
+    const selected =
+      optionButtons.find((item) => item.dataset.themeMode === mode) ?? optionButtons[0];
+    selected?.focus();
+  };
+
+  button.addEventListener("click", () => {
+    if (menu.classList.contains("hidden")) {
+      openMenu();
+    } else {
+      closeMenu(false);
+    }
+  });
+
+  for (const option of optionButtons) {
+    option.addEventListener("click", () => {
+      const next = parseMode(option.dataset.themeMode ?? null);
+      apply(next, true);
+      closeMenu(true);
+    });
+  }
+
+  menu.addEventListener("keydown", (event) => {
+    const index = optionButtons.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const nextIndex =
+        index < 0 ? 0 : (index + delta + optionButtons.length) % optionButtons.length;
+      optionButtons[nextIndex]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu(true);
+    }
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (menu.classList.contains("hidden")) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof Node && !menu.contains(target) && !button.contains(target)) {
+      closeMenu(false);
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.classList.contains("hidden")) {
+      closeMenu(true);
+    }
+  });
+
+  systemMedia.addEventListener("change", () => {
+    // 跟随系统模式下 CSS 媒体查询已完成换色；这里刷新菜单提示并同步原生窗口底色。
+    if (systemState) {
+      systemState.textContent = systemMedia.matches ? "当前深色" : "当前浅色";
+    }
+    const schemeLabel = effectiveScheme(mode) === "dark" ? "深色" : "浅色";
+    button.title = mode === "system" ? `主题：跟随系统（当前${schemeLabel}）` : `主题：${schemeLabel}`;
+    if (mode === "system") {
+      syncNativeWindowTheme("system");
+    }
+  });
+
+  apply(mode, false);
+}
+
+/**
+ * 视觉效果分级（data-effects="full" | "lite"）：
+ * - 默认 auto：探测 WebGL 渲染器是否为软件实现（SwiftShader / llvmpipe / WARP Basic Render 等），
+ *   或 WebGL 被禁用、update: slow 显示环境；命中则进入 lite，关闭模糊与动态光影以减轻 GPU 负担。
+ * - 用户点击顶栏视觉效果按钮后手动指定 full / lite 并记忆，优先于自动判断，可随时切回。
+ * 探测仅创建 1×1 临时画布读取渲染器字符串，完成后立即 loseContext 释放资源，不发送任何数据。
+ */
+function detectAutoLiteReason(): string | null {
+  try {
+    if (window.matchMedia("(update: slow)").matches) {
+      return "慢刷新显示环境";
+    }
+  } catch {
+    // 部分 WebView 不支持 update 媒体查询时忽略。
+  }
+
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const gl = (canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: false }) ??
+      canvas.getContext("webgl", { failIfMajorPerformanceCaveat: false })) as WebGLRenderingContext | null;
+    if (!gl) {
+      return "WebGL 不可用（常见于禁用 GPU 的虚拟机或软件光栅化环境）";
+    }
+
+    let renderer = "";
+    try {
+      const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+      if (debugInfo) {
+        renderer = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) ?? "");
+      }
+    } catch {
+      // 隐私限制下扩展不可读时回落到标准 RENDERER 字符串。
+    }
+    if (!renderer) {
+      renderer = String(gl.getParameter(gl.RENDERER) ?? "");
+    }
+
+    try {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    } catch {
+      // 忽略上下文释放异常。
+    }
+
+    const normalized = renderer.toLowerCase();
+    const softwareMarkers = [
+      "swiftshader",
+      "llvmpipe",
+      "softpipe",
+      "lavapipe",
+      "software rasterizer",
+      "software",
+      "basic render",
+      "basic display",
+    ];
+    if (softwareMarkers.some((marker) => normalized.includes(marker))) {
+      const shortName = renderer.length > 42 ? `${renderer.slice(0, 42)}…` : renderer;
+      return `软件渲染器（${shortName || "software"}）`;
+    }
+  } catch {
+    // 探测异常时不强行降级，交由用户手动切换。
+  }
+  return null;
+}
+
+function setupEffectsMode(): void {
+  const button = document.getElementById("effects-toggle");
+  if (!button) {
+    return;
+  }
+  const STORAGE_KEY = "opakt-effects-mode";
+  let preference: "auto" | "full" | "lite" = "auto";
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === "full" || saved === "lite") {
+      preference = saved;
+    }
+  } catch {
+    // 存储不可用时保持会话内记忆。
+  }
+
+  const autoReason = detectAutoLiteReason();
+
+  const apply = (next: "auto" | "full" | "lite", persist: boolean): void => {
+    preference = next;
+    const effective = next === "auto" ? (autoReason ? "lite" : "full") : next;
+    document.documentElement.dataset.effects = effective;
+
+    const modeName = effective === "lite" ? "精简" : "完整";
+    const targetName = effective === "lite" ? "完整效果" : "精简模式（适合虚拟机）";
+    let origin: string;
+    if (next !== "auto") {
+      origin = "手动";
+    } else if (autoReason) {
+      origin = `自动：${autoReason}`;
+    } else {
+      origin = "自动：图形加速正常";
+    }
+    button.dataset.effective = effective;
+    button.querySelector(".fx-icon-full")?.classList.toggle("hidden", effective !== "full");
+    button.querySelector(".fx-icon-lite")?.classList.toggle("hidden", effective !== "lite");
+    button.title = `视觉效果：${modeName}（${origin}）· 点击切换${targetName}`;
+    button.setAttribute("aria-label", `视觉效果当前为${modeName}，点击切换`);
+    button.dataset.mode = next;
+
+    if (persist) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, next);
+      } catch {
+        // 忽略持久化失败。
+      }
+    }
+  };
+
+  apply(preference, false);
+  button.addEventListener("click", () => {
+    const currentEffective = document.documentElement.dataset.effects === "lite" ? "lite" : "full";
+    apply(currentEffective === "lite" ? "full" : "lite", true);
+  });
+}
+
+function setupPointerLumen(): void {
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let rafId = 0;
+  let activeEl: HTMLElement | null = null;
+  let posX = 0;
+  let posY = 0;
+
+  document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (
+        reducedMotion.matches ||
+        event.pointerType === "touch" ||
+        document.documentElement.dataset.effects === "lite"
+      ) {
+        return;
+      }
+      const el =
+        event.target instanceof Element ? event.target.closest<HTMLElement>(".btn") : null;
+      if (!el || el.hasAttribute("disabled")) {
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      activeEl = el;
+      posX = event.clientX - rect.left;
+      posY = event.clientY - rect.top;
+      if (rafId === 0) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          if (activeEl) {
+            activeEl.style.setProperty("--mx", `${posX.toFixed(1)}px`);
+            activeEl.style.setProperty("--my", `${posY.toFixed(1)}px`);
+          }
+        });
+      }
+    },
+    { passive: true },
+  );
+}
+
+function setupTruncationTitles(): void {
+  const selector = [
+    ".state-value",
+    ".state-note",
+    ".meta-grid dd",
+    ".capability-note",
+    ".extract-dest",
+    ".progress-note",
+    ".file-name",
+    ".file-size",
+    "#table-summary",
+    ".extract-list .entry-path",
+    ".extract-list .entry-meta",
+  ].join(",");
+
+  let scheduled = false;
+  const refresh = (): void => {
+    scheduled = false;
+    document.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+      const text = el.textContent?.trim() ?? "";
+      const truncated =
+        el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+      if (text && truncated) {
+        if (el.title !== text) {
+          el.title = text;
+        }
+      } else if (el.title) {
+        el.removeAttribute("title");
+      }
+    });
+  };
+  const schedule = (): void => {
+    if (!scheduled) {
+      scheduled = true;
+      window.requestAnimationFrame(refresh);
+    }
+  };
+
+  const observer = new MutationObserver(schedule);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributeFilter: ["class"],
+  });
+  window.addEventListener("resize", schedule, { passive: true });
+  schedule();
+}
+
+setupVisualTheme();
+setupEffectsMode();
+setupPointerLumen();
+setupTruncationTitles();

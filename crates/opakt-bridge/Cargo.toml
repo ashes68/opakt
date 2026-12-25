@@ -1,0 +1,16 @@
+[package]
+name = "opakt-bridge"
+description = "UI-independent bridge service and DTOs for Opakt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+opakt-pakt = { path = "../opakt-pakt" }
+serde = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

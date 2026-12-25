@@ -1,0 +1,843 @@
+//! Opakt bridge service.
+//!
+//! The bridge is UI-framework agnostic: Tauri commands and a future C ABI call
+//! the same `OpaktService`. The UI receives opaque selection/destination/
+//! operation ids and small DTOs only; it never receives a filesystem path, a
+//! key, or archive plaintext. Password copies are zeroized when a call returns.
+
+use opakt_pakt::{
+    extract_archive_with_control, name_policy_label, open_archive, probe_archive,
+    verify_archive_with_control, ArchiveHeader, CancelToken, Credential, ExtractWarningKindInfo,
+    ExtractedKindInfo, OpenedArchive, PaktExtractFailure, PaktExtractReport, PaktFailure,
+    PaktFailureKind, PaktPhase, PaktProgress, VerifiedArchive,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
+
+pub const BRIDGE_API_VERSION: &str = "p0b-v1";
+pub const PRODUCT_NAME: &str = "Opakt";
+pub const PHASE_NAME: &str = "P0-B";
+pub const OPERATION_EVENT_NAME: &str = "opakt-operation";
+
+// ---------------------------------------------------------------------------
+// Wire DTOs (camelCase JSON)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatCapabilityDto {
+    pub id: String,
+    pub label: String,
+    pub read: bool,
+    pub write: bool,
+    pub list: bool,
+    pub verify: bool,
+    pub extract_member: bool,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilitiesDto {
+    pub api_version: String,
+    pub phase: String,
+    pub product: String,
+    pub offline_only: bool,
+    pub formats: Vec<FormatCapabilityDto>,
+    pub credentials: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionDto {
+    pub selection_id: String,
+    pub display_name: String,
+    pub size_bytes: u64,
+}
+
+/// Opaque handle for a backend-picked destination folder.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationDto {
+    pub destination_id: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveHeaderDto {
+    pub format: String,
+    pub format_version: u16,
+    pub suite_id: u16,
+    pub suite_name: String,
+    pub flags_raw: u32,
+    pub plaintext: bool,
+    pub signed: bool,
+    pub fec: bool,
+    pub file_size: u64,
+    pub total_bricks: u64,
+    pub generation: u64,
+    pub key_slot_count: u16,
+    pub max_decoder_mem_kib: u32,
+    pub max_frame_raw: u32,
+    pub used_mirror: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeArchiveDto {
+    pub operation_id: String,
+    pub header: ArchiveHeaderDto,
+    pub requires_password: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveEntryDto {
+    pub index: usize,
+    pub path: String,
+    pub kind: String,
+    pub kind_code: u8,
+    pub size: u64,
+    pub mode: String,
+    pub mode_raw: u16,
+    pub mtime_unix_ms: Option<i64>,
+    pub has_content_hash: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenArchiveDto {
+    pub operation_id: String,
+    pub header: ArchiveHeaderDto,
+    pub name_policy: u8,
+    pub name_policy_label: String,
+    pub entries: Vec<ArchiveEntryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyArchiveDto {
+    pub operation_id: String,
+    pub entries_verified: usize,
+    pub merkle_root_hex: String,
+    pub used_mirror: bool,
+    pub name_policy: u8,
+    pub name_policy_label: String,
+    pub signature_fingerprint_hex: Option<String>,
+    /// Opakt never converts a signature fingerprint into a trust verdict.
+    pub signature_trust: String,
+    pub external_root_checked: bool,
+}
+
+/// Progress/start event emitted for a running controlled operation.
+///
+/// `phase = None` means the operation was registered and started; `cancel`
+/// can be requested as soon as the frontend receives this event.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationEventDto {
+    pub operation_id: String,
+    pub kind: String,
+    pub phase: Option<String>,
+    pub completed_bricks: u64,
+    pub total_bricks: Option<u64>,
+    pub processed_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+impl OperationEventDto {
+    fn started(operation_id: String, kind: &str) -> Self {
+        Self {
+            operation_id,
+            kind: kind.to_string(),
+            phase: None,
+            completed_bricks: 0,
+            total_bricks: None,
+            processed_bytes: 0,
+            total_bytes: None,
+        }
+    }
+
+    fn progress(operation_id: &str, kind: &str, progress: PaktProgress) -> Self {
+        Self {
+            operation_id: operation_id.to_string(),
+            kind: kind.to_string(),
+            phase: Some(phase_label(progress.phase).to_string()),
+            completed_bricks: progress.completed_bricks,
+            total_bricks: progress.total_bricks,
+            processed_bytes: progress.processed_bytes,
+            total_bytes: progress.total_bytes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractedEntryDto {
+    pub path: String,
+    pub kind: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractWarningDto {
+    pub path: String,
+    pub kind: String,
+    /// Fixed user-facing copy; raw host I/O detail is intentionally not sent
+    /// to the frontend (it may contain host paths).
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractReportDto {
+    pub extracted: Vec<ExtractedEntryDto>,
+    pub warnings: Vec<ExtractWarningDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractArchiveDto {
+    pub operation_id: String,
+    pub mode: String,
+    pub requested_member_count: usize,
+    pub report: ExtractReportDto,
+}
+
+/// Error returned by the extract command, mirroring Pakt's
+/// `ExtractFailure { error, report }`: the report carries entries/warnings
+/// committed before a failure or cancellation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractFailureDto {
+    pub error: BridgeError,
+    pub report: Box<ExtractReportDto>,
+}
+
+impl ExtractFailureDto {
+    pub fn empty(error: BridgeError) -> Self {
+        Self {
+            error,
+            report: Box::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeError {
+    pub code: String,
+    pub pakt_code: Option<u8>,
+    pub pakt_name: Option<String>,
+    pub message: String,
+}
+
+impl BridgeError {
+    pub fn internal() -> Self {
+        Self {
+            code: "INTERNAL_ERROR".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "内部状态异常，请重试；若持续出现请重启 Opakt。".to_string(),
+        }
+    }
+
+    pub fn io_error() -> Self {
+        Self {
+            code: "IO_ERROR".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "文件读写失败，请确认归档与目标位置均可访问，并检查磁盘空间。".to_string(),
+        }
+    }
+
+    pub fn invalid_selection() -> Self {
+        Self {
+            code: "INVALID_SELECTION".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "所选项目不是可读取的普通文件。".to_string(),
+        }
+    }
+
+    pub fn selection_not_found() -> Self {
+        Self {
+            code: "SELECTION_NOT_FOUND".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "该文件选择已失效，请重新选择归档。".to_string(),
+        }
+    }
+
+    pub fn invalid_destination() -> Self {
+        Self {
+            code: "INVALID_DESTINATION".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "目标位置不是可用的普通文件夹，请重新选择。".to_string(),
+        }
+    }
+
+    pub fn invalid_request() -> Self {
+        Self {
+            code: "INVALID_REQUEST".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "请求参数无效。".to_string(),
+        }
+    }
+
+    pub fn invalid_extract_request() -> Self {
+        Self {
+            code: "INVALID_REQUEST".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "提取参数无效：所选成员必须为归档中存在的普通文件且不能重复，目标位置也必须仍是可用文件夹。"
+                .to_string(),
+        }
+    }
+
+    pub fn cancelled() -> Self {
+        Self {
+            code: "CANCELLED".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "操作已取消。".to_string(),
+        }
+    }
+}
+
+impl fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.message, self.code)
+    }
+}
+
+impl std::error::Error for BridgeError {}
+
+impl From<PaktFailure> for BridgeError {
+    fn from(value: PaktFailure) -> Self {
+        match value.kind() {
+            PaktFailureKind::Io => Self::io_error(),
+            PaktFailureKind::InvalidInput => Self::invalid_selection(),
+            PaktFailureKind::Argument => Self::invalid_extract_request(),
+            PaktFailureKind::Cancelled => Self::cancelled(),
+            PaktFailureKind::Protocol => {
+                let pakt_code = value.pakt_code();
+                let pakt_name = value.pakt_name().unwrap_or("UNKNOWN").to_string();
+                let message = match pakt_code {
+                    Some(code) => {
+                        format!("PAKT 引擎返回错误：{pakt_name} (0x{code:02X})")
+                    }
+                    None => format!("PAKT 引擎返回错误：{pakt_name}"),
+                };
+                Self {
+                    code: "PAKT_ERROR".to_string(),
+                    pakt_code,
+                    pakt_name: Some(pakt_name),
+                    message,
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+struct Selection {
+    path: PathBuf,
+}
+
+struct Destination {
+    path: PathBuf,
+}
+
+struct ServiceState {
+    selections: HashMap<String, Selection>,
+    destinations: HashMap<String, Destination>,
+    operations: HashMap<String, CancelToken>,
+    next_selection: u64,
+    next_destination: u64,
+    next_operation: u64,
+    salt: u64,
+}
+
+struct ActiveOperationGuard<'a> {
+    state: &'a Mutex<ServiceState>,
+    operation_id: String,
+}
+
+impl Drop for ActiveOperationGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.operations.remove(&self.operation_id);
+        }
+    }
+}
+
+/// Process-local Opakt service. It owns selected archive paths and chosen
+/// destination folders; callers only ever receive opaque ids.
+pub struct OpaktService {
+    state: Mutex<ServiceState>,
+}
+
+impl Default for OpaktService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OpaktService {
+    pub fn new() -> Self {
+        let salt = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| (duration.as_nanos() as u64) & 0xffff_ffff)
+            .unwrap_or(0);
+        Self {
+            state: Mutex::new(ServiceState {
+                selections: HashMap::new(),
+                destinations: HashMap::new(),
+                operations: HashMap::new(),
+                next_selection: 0,
+                next_destination: 0,
+                next_operation: 0,
+                salt,
+            }),
+        }
+    }
+
+    pub fn capabilities(&self) -> CapabilitiesDto {
+        CapabilitiesDto {
+            api_version: BRIDGE_API_VERSION.to_string(),
+            phase: PHASE_NAME.to_string(),
+            product: PRODUCT_NAME.to_string(),
+            offline_only: true,
+            formats: vec![FormatCapabilityDto {
+                id: "pakt".to_string(),
+                label: opakt_pakt::FORMAT_LABEL.to_string(),
+                read: true,
+                write: false,
+                list: true,
+                verify: true,
+                extract_member: true,
+                notes: "pakt-engine 0.0.0-preview.2 读侧 + 提取；支持明文与口令凭据；校验/提取带进度与协作取消"
+                    .to_string(),
+            }],
+            credentials: vec!["plaintext".to_string(), "password".to_string()],
+            notes: vec![
+                "不写入归档；支持整档校验与全部/所选普通文件提取".to_string(),
+                "提取不覆盖目标已有成员；取消时已提交成员保留，未完成单文件不落盘".to_string(),
+                "签名指纹不等于发布者身份可信".to_string(),
+            ],
+        }
+    }
+
+    /// Register a path returned by the backend-owned native picker. The front
+    /// end only receives an opaque id, a display name and the file size.
+    pub fn register_selection(&self, path: PathBuf) -> Result<SelectionDto, BridgeError> {
+        let metadata = std::fs::metadata(&path).map_err(|_| BridgeError::io_error())?;
+        if !metadata.is_file() {
+            return Err(BridgeError::invalid_selection());
+        }
+        let display_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(BridgeError::invalid_selection)?;
+
+        let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        state.next_selection = state
+            .next_selection
+            .checked_add(1)
+            .ok_or_else(BridgeError::internal)?;
+        let selection_id = format!("sel-{:08x}-{:06}", state.salt, state.next_selection);
+        let size_bytes = metadata.len();
+        state
+            .selections
+            .insert(selection_id.clone(), Selection { path });
+        Ok(SelectionDto {
+            selection_id,
+            display_name,
+            size_bytes,
+        })
+    }
+
+    /// Register a destination folder returned by the backend-owned native
+    /// folder picker. The frontend only receives an opaque id and basename.
+    pub fn register_destination(&self, path: PathBuf) -> Result<DestinationDto, BridgeError> {
+        let metadata = std::fs::metadata(&path).map_err(|_| BridgeError::invalid_destination())?;
+        if !metadata.is_dir() {
+            return Err(BridgeError::invalid_destination());
+        }
+        let display_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "所选文件夹".to_string());
+
+        let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        state.next_destination = state
+            .next_destination
+            .checked_add(1)
+            .ok_or_else(BridgeError::internal)?;
+        let destination_id = format!("dest-{:08x}-{:06}", state.salt, state.next_destination);
+        state
+            .destinations
+            .insert(destination_id.clone(), Destination { path });
+        Ok(DestinationDto {
+            destination_id,
+            display_name,
+        })
+    }
+
+    /// State ①: unauthenticated metadata probe. The result does not prove
+    /// archive authenticity or integrity.
+    pub fn probe_archive(&self, selection_id: &str) -> Result<ProbeArchiveDto, BridgeError> {
+        let (path, operation_id) = self.resolve_and_allocate(selection_id)?;
+        let probe = probe_archive(&path).map_err(BridgeError::from)?;
+        Ok(ProbeArchiveDto {
+            operation_id,
+            requires_password: !probe.header.plaintext,
+            header: header_dto(probe.header),
+        })
+    }
+
+    /// State ②: structure-validated open and member list. Does not verify all
+    /// data bricks and is not "整档校验通过".
+    pub fn open_archive(
+        &self,
+        selection_id: &str,
+        password: Option<String>,
+    ) -> Result<OpenArchiveDto, BridgeError> {
+        let (path, operation_id) = self.resolve_and_allocate(selection_id)?;
+        let opened = with_credential(password, |credential| open_archive(&path, credential))?;
+        Ok(opened_dto(operation_id, opened))
+    }
+
+    /// State ④: full archive verification without progress callbacks.
+    pub fn verify_archive(
+        &self,
+        selection_id: &str,
+        password: Option<String>,
+    ) -> Result<VerifyArchiveDto, BridgeError> {
+        self.verify_archive_controlled(selection_id, password, |_| {})
+    }
+
+    /// Controlled full archive verification: registers an opaque operation id
+    /// for cancellation, emits started/progress events, and returns the same
+    /// verdict DTO as [`OpaktService::verify_archive`].
+    pub fn verify_archive_controlled<F>(
+        &self,
+        selection_id: &str,
+        password: Option<String>,
+        observer: F,
+    ) -> Result<VerifyArchiveDto, BridgeError>
+    where
+        F: Fn(OperationEventDto) + Send + Sync,
+    {
+        let (path, operation_id) = self.resolve_and_allocate(selection_id)?;
+        let token = self.register_operation(&operation_id)?;
+        let _guard = ActiveOperationGuard {
+            state: &self.state,
+            operation_id: operation_id.clone(),
+        };
+        observer(OperationEventDto::started(operation_id.clone(), "verify"));
+        let verified = with_credential(password, |credential| {
+            verify_archive_with_control(&path, credential, &token, |progress| {
+                observer(OperationEventDto::progress(
+                    &operation_id,
+                    "verify",
+                    progress,
+                ));
+            })
+        })?;
+        Ok(verify_dto(operation_id, verified))
+    }
+
+    /// Extract all entries (empty `members`) or selected regular files from a
+    /// registered archive into a registered destination folder, emitting
+    /// started/progress events. Failures and cancellations return
+    /// [`ExtractFailureDto`] with the partial report from Pakt.
+    pub fn extract_archive_controlled<F>(
+        &self,
+        selection_id: &str,
+        password: Option<String>,
+        destination_id: &str,
+        members: Vec<String>,
+        observer: F,
+    ) -> Result<ExtractArchiveDto, ExtractFailureDto>
+    where
+        F: Fn(OperationEventDto) + Send + Sync,
+    {
+        let destination_path = match self.resolve_destination(destination_id) {
+            Ok(path) => path,
+            Err(error) => return Err(ExtractFailureDto::empty(error)),
+        };
+        let (archive_path, operation_id) = match self.resolve_and_allocate(selection_id) {
+            Ok(pair) => pair,
+            Err(error) => return Err(ExtractFailureDto::empty(error)),
+        };
+        if members.len() > 100_000 || members.iter().any(|m| m.is_empty() || m.len() > 4096) {
+            return Err(ExtractFailureDto::empty(
+                BridgeError::invalid_extract_request(),
+            ));
+        }
+        let mode = if members.is_empty() {
+            "full"
+        } else {
+            "selected"
+        };
+        let token = match self.register_operation(&operation_id) {
+            Ok(token) => token,
+            Err(error) => return Err(ExtractFailureDto::empty(error)),
+        };
+        let _guard = ActiveOperationGuard {
+            state: &self.state,
+            operation_id: operation_id.clone(),
+        };
+        observer(OperationEventDto::started(operation_id.clone(), "extract"));
+
+        let password = password.map(Zeroizing::new);
+        let credential = Credential::from_password(password.as_deref().map(|value| value.as_str()));
+        let result = extract_archive_with_control(
+            &archive_path,
+            &destination_path,
+            credential,
+            &members,
+            &token,
+            |progress| {
+                observer(OperationEventDto::progress(
+                    &operation_id,
+                    "extract",
+                    progress,
+                ));
+            },
+        );
+        match result {
+            Ok(report) => Ok(ExtractArchiveDto {
+                operation_id,
+                mode: mode.to_string(),
+                requested_member_count: members.len(),
+                report: extract_report_dto(report),
+            }),
+            Err(PaktExtractFailure { failure, report }) => Err(ExtractFailureDto {
+                error: failure.into(),
+                report: Box::new(extract_report_dto(report)),
+            }),
+        }
+    }
+
+    /// Request cooperative cancellation of a registered operation. Returns
+    /// `false` when the operation already finished or was never registered.
+    pub fn cancel_operation(&self, operation_id: &str) -> Result<bool, BridgeError> {
+        if operation_id.is_empty() || operation_id.len() > 64 {
+            return Err(BridgeError::invalid_request());
+        }
+        let state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        let Some(token) = state.operations.get(operation_id) else {
+            return Ok(false);
+        };
+        token.cancel();
+        Ok(true)
+    }
+
+    fn register_operation(&self, operation_id: &str) -> Result<CancelToken, BridgeError> {
+        let token = CancelToken::new();
+        let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        state
+            .operations
+            .insert(operation_id.to_string(), token.clone());
+        Ok(token)
+    }
+
+    fn resolve_destination(&self, destination_id: &str) -> Result<PathBuf, BridgeError> {
+        if destination_id.is_empty() || destination_id.len() > 128 {
+            return Err(BridgeError::invalid_destination());
+        }
+        let state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        state
+            .destinations
+            .get(destination_id)
+            .map(|destination| destination.path.clone())
+            .ok_or_else(BridgeError::invalid_destination)
+    }
+
+    fn resolve_and_allocate(&self, selection_id: &str) -> Result<(PathBuf, String), BridgeError> {
+        if selection_id.is_empty() || selection_id.len() > 128 {
+            return Err(BridgeError::invalid_request());
+        }
+        let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        let path = state
+            .selections
+            .get(selection_id)
+            .map(|selection| selection.path.clone())
+            .ok_or_else(BridgeError::selection_not_found)?;
+        state.next_operation = state
+            .next_operation
+            .checked_add(1)
+            .ok_or_else(BridgeError::internal)?;
+        let operation_id = format!("op-{:06}", state.next_operation);
+        Ok((path, operation_id))
+    }
+}
+
+fn with_credential<T>(
+    password: Option<String>,
+    call: impl FnOnce(Credential<'_>) -> Result<T, PaktFailure>,
+) -> Result<T, BridgeError> {
+    let password = password.map(Zeroizing::new);
+    let credential = Credential::from_password(password.as_deref().map(|value| value.as_str()));
+    call(credential).map_err(BridgeError::from)
+}
+
+fn phase_label(phase: PaktPhase) -> &'static str {
+    match phase {
+        PaktPhase::Verify => "verify",
+        PaktPhase::StreamFile => "streamFile",
+        PaktPhase::Extract => "extract",
+        PaktPhase::Pack => "pack",
+        PaktPhase::Sign => "sign",
+        PaktPhase::Repair => "repair",
+        PaktPhase::Rekey => "rekey",
+    }
+}
+
+fn extract_report_dto(report: PaktExtractReport) -> ExtractReportDto {
+    ExtractReportDto {
+        extracted: report
+            .extracted
+            .into_iter()
+            .map(|entry| ExtractedEntryDto {
+                path: entry.path,
+                kind: match entry.kind {
+                    ExtractedKindInfo::File => "file",
+                    ExtractedKindInfo::Directory => "directory",
+                }
+                .to_string(),
+                bytes: entry.bytes,
+            })
+            .collect(),
+        warnings: report
+            .warnings
+            .into_iter()
+            .map(|warning| {
+                let (kind, message) = match warning.kind {
+                    ExtractWarningKindInfo::FileMtime => {
+                        ("fileMtime", "文件修改时间未恢复（不影响内容完整性）")
+                    }
+                    ExtractWarningKindInfo::FileMode => {
+                        ("fileMode", "文件权限未恢复（不影响内容完整性）")
+                    }
+                    ExtractWarningKindInfo::DirectoryMtime => {
+                        ("directoryMtime", "目录修改时间未恢复（不影响内容完整性）")
+                    }
+                    ExtractWarningKindInfo::DirectoryMode => {
+                        ("directoryMode", "目录权限未恢复（不影响内容完整性）")
+                    }
+                };
+                ExtractWarningDto {
+                    path: warning.path,
+                    kind: kind.to_string(),
+                    message: message.to_string(),
+                }
+            })
+            .collect(),
+    }
+}
+
+fn header_dto(header: ArchiveHeader) -> ArchiveHeaderDto {
+    ArchiveHeaderDto {
+        format: opakt_pakt::FORMAT_LABEL.to_string(),
+        format_version: header.format_version,
+        suite_id: header.suite_id,
+        suite_name: header.suite_name,
+        flags_raw: header.flags_raw,
+        plaintext: header.plaintext,
+        signed: header.signed,
+        fec: header.fec,
+        file_size: header.file_size,
+        total_bricks: header.total_bricks,
+        generation: header.generation,
+        key_slot_count: header.key_slot_count,
+        max_decoder_mem_kib: header.max_decoder_mem_kib,
+        max_frame_raw: header.max_frame_raw,
+        used_mirror: header.used_mirror,
+    }
+}
+
+fn opened_dto(operation_id: String, opened: OpenedArchive) -> OpenArchiveDto {
+    let entries = opened
+        .entries
+        .into_iter()
+        .map(|entry| ArchiveEntryDto {
+            index: entry.index,
+            path: entry.path,
+            kind: kind_label(entry.kind).to_string(),
+            kind_code: entry.kind,
+            size: entry.size,
+            mode: format!("{:04o}", entry.mode & 0o7777),
+            mode_raw: entry.mode,
+            mtime_unix_ms: mtime_to_unix_ms(entry.mtime_ns),
+            has_content_hash: entry.has_content_hash,
+        })
+        .collect();
+    OpenArchiveDto {
+        operation_id,
+        header: header_dto(opened.header),
+        name_policy: opened.name_policy,
+        name_policy_label: name_policy_label(opened.name_policy).to_string(),
+        entries,
+    }
+}
+
+fn verify_dto(operation_id: String, verified: VerifiedArchive) -> VerifyArchiveDto {
+    VerifyArchiveDto {
+        operation_id,
+        entries_verified: verified.entries_verified,
+        merkle_root_hex: hex(&verified.merkle_root),
+        used_mirror: verified.used_mirror,
+        name_policy: verified.name_policy,
+        name_policy_label: name_policy_label(verified.name_policy).to_string(),
+        signature_fingerprint_hex: verified.signature_fingerprint.as_ref().map(|fp| hex(fp)),
+        signature_trust: "not_evaluated".to_string(),
+        external_root_checked: false,
+    }
+}
+
+fn kind_label(kind: u8) -> &'static str {
+    match kind {
+        1 => "file",
+        2 => "directory",
+        _ => "other",
+    }
+}
+
+fn mtime_to_unix_ms(mtime_ns: i64) -> Option<i64> {
+    if mtime_ns > 0 {
+        Some(mtime_ns.div_euclid(1_000_000))
+    } else {
+        None
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
+}

@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Opakt</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+              <rect x="1" y="1" width="30" height="30" rx="8" class="mark-bg" />
+              <circle cx="16" cy="16" r="9.4" class="mark-ring" />
+              <rect x="11.8" y="11.8" width="8.4" height="8.4" rx="1.7" class="mark-seal" transform="rotate(-9 16 16)" />
+            </svg>
+          </div>
+          <div class="brand-name">Opakt</div>
+          <span class="version-badge" title="Opakt v0.1.0-preview.1">预览版</span>
+        </div>
+
+        <div class="topbar-actions">
+          <button
+            id="effects-toggle"
+            class="icon-btn"
+            type="button"
+            data-effective="full"
+            title="视觉效果：完整（点击切换为精简模式）"
+            aria-label="切换视觉效果模式"
+          >
+            <svg class="fx-icon-full" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3.5l2.2 5.8 5.8 2.2-5.8 2.2L12 19.5l-2.2-5.8L4 11.5l5.8-2.2z" />
+            </svg>
+            <svg class="fx-icon-lite hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="7.5" />
+              <path d="M12 4.5a7.5 7.5 0 0 1 0 15" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <div class="menu-wrap">
+            <button
+              id="theme-toggle"
+              class="icon-btn"
+              type="button"
+              title="主题：跟随系统"
+              aria-label="选择主题"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="theme-menu"
+            >
+              <svg class="theme-icon-system" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <circle cx="12" cy="12" r="8" />
+                <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
+              </svg>
+              <svg class="theme-icon-light hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" />
+              </svg>
+              <svg class="theme-icon-dark hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" />
+              </svg>
+            </button>
+
+            <div id="theme-menu" class="theme-menu hidden" role="menu" aria-label="外观主题">
+              <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="system" aria-checked="true">
+                <span>跟随系统</span>
+                <span id="theme-system-state" class="opt-meta">当前浅色</span>
+              </button>
+              <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="light" aria-checked="false">
+                <span>浅色</span>
+              </button>
+              <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="dark" aria-checked="false">
+                <span>深色</span>
+              </button>
+            </div>
+          </div>
+
+          <button id="pick-btn" class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
+        </div>
+      </header>
+
+      <div id="error-banner" class="banner hidden" role="alert">
+        <div class="banner-body">
+          <strong id="error-title">操作失败</strong>
+          <span id="error-message"></span>
+          <span id="error-code" class="banner-code"></span>
+        </div>
+        <button id="dismiss-error" class="banner-close" type="button" aria-label="关闭错误提示">×</button>
+      </div>
+
+      <main class="workspace">
+        <aside class="sidebar">
+          <section class="panel selection-panel" id="selection-card">
+            <div class="panel-heading">
+              <h2>当前归档</h2>
+              <span id="selection-status" class="status-tag">未选择</span>
+            </div>
+            <div id="selection-empty" class="muted-block">
+              尚未打开文件。点击“打开 .pakt…”选择一个归档。
+            </div>
+            <div id="selection-content" class="hidden">
+              <div class="file-head">
+                <div id="file-name" class="file-name">—</div>
+                <div id="file-size" class="file-size">—</div>
+              </div>
+              <div id="archive-flags" class="chips"></div>
+              <dl id="header-meta" class="meta-grid"></dl>
+
+              <div id="password-block" class="password-block hidden">
+                <label for="password-input" class="field-label">归档口令</label>
+                <div class="password-row">
+                  <input
+                    id="password-input"
+                    type="password"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    placeholder="输入口令"
+                  />
+                  <button id="clear-password-btn" class="btn btn-ghost btn-small" type="button">清除</button>
+                </div>
+                <p class="hint">口令不会写入磁盘或日志。</p>
+                <button id="unlock-btn" class="btn btn-secondary btn-block" type="button">解锁并读取目录</button>
+              </div>
+
+              <div class="panel-actions">
+                <button id="verify-btn" class="btn btn-secondary" type="button" disabled>整档校验</button>
+                <button id="close-btn" class="btn btn-ghost" type="button">关闭</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel capability-panel" id="capabilities-card">
+            <div class="panel-heading">
+              <h2>运行能力</h2>
+              <span class="eyebrow" id="api-version">api —</span>
+            </div>
+            <div id="capability-list" class="capability-list">
+              <div class="muted">正在读取运行能力…</div>
+            </div>
+            <p class="hint capability-note" id="capability-note"></p>
+          </section>
+        </aside>
+
+        <section class="content">
+          <div class="content-head">
+            <div class="archive-title">
+              <h1 id="archive-title">尚未打开归档</h1>
+              <span id="entry-count" class="count-badge">0 项</span>
+            </div>
+            <div class="toolbar-controls">
+              <input id="search-input" class="search-input" type="search" placeholder="筛选文件路径…" disabled />
+            </div>
+          </div>
+
+          <section class="state-strip" id="verification-card" aria-label="校验状态">
+            <div class="state-item" id="state-structure">
+              <div class="state-head">
+                <span class="state-dot"></span>
+                <span class="state-label">格式结构</span>
+                <span class="state-index" aria-hidden="true">01</span>
+              </div>
+              <div class="state-value">未选择</div>
+              <p class="state-note">读取超块与目录结构的状态。</p>
+            </div>
+            <div class="state-item" id="state-member">
+              <div class="state-head">
+                <span class="state-dot"></span>
+                <span class="state-label">文件读取与提取</span>
+                <span class="state-index" aria-hidden="true">02</span>
+              </div>
+              <div class="state-value">未执行</div>
+              <p class="state-note">提取所选文件或全部提取后更新。</p>
+            </div>
+            <div class="state-item" id="state-verify">
+              <div class="state-head">
+                <span class="state-dot"></span>
+                <span class="state-label">整档验证</span>
+                <span class="state-index" aria-hidden="true">03</span>
+              </div>
+              <div class="state-value">未执行</div>
+              <p class="state-note">验证全部数据块完整性与哈希树。</p>
+            </div>
+            <div class="state-item" id="state-signature">
+              <div class="state-head">
+                <span class="state-dot"></span>
+                <span class="state-label">签名状态</span>
+                <span class="state-index" aria-hidden="true">04</span>
+              </div>
+              <div class="state-value">未判定</div>
+              <p class="state-note">签名是否有效及来源可信度。</p>
+            </div>
+          </section>
+
+          <div id="extract-bar" class="panel extract-bar hidden">
+            <div class="extract-bar-info">
+              <span id="selection-count" class="extract-count">已选 0 个文件</span>
+              <button id="select-all-btn" class="btn btn-ghost btn-small" type="button">全选</button>
+              <button id="clear-selection-btn" class="btn btn-ghost btn-small" type="button">清空</button>
+              <span class="extract-sep" aria-hidden="true"></span>
+              <span id="destination-label" class="extract-dest">目标：每次提取时选择文件夹</span>
+            </div>
+            <div class="extract-bar-actions">
+              <button id="extract-all-btn" class="btn btn-secondary btn-small" type="button" disabled>全部提取…</button>
+              <button id="extract-selected-btn" class="btn btn-primary btn-small" type="button" disabled>提取所选 (0)…</button>
+            </div>
+          </div>
+
+          <div id="empty-state" class="panel empty-state">
+            <div class="empty-art" aria-hidden="true">
+              <svg viewBox="0 0 120 76" width="104" height="66" fill="none">
+                <rect x="12" y="16" width="96" height="46" rx="8" class="art-box" />
+                <path d="M13 23 L60 46 L107 23" class="art-line" />
+                <rect x="53" y="36" width="14" height="11" rx="2" class="art-tab" />
+              </svg>
+            </div>
+            <h2>选择一个 .pakt 归档开始</h2>
+            <p>浏览和校验 .pakt 归档，支持全部或所选文件解压。</p>
+            <ul class="empty-points">
+              <li>查看文件列表并按路径筛选</li>
+              <li>整档校验，或解压全部 / 所选文件</li>
+              <li>解压不会覆盖已有文件；取消时已解压的文件会保留</li>
+              <li>目前仅支持 .pakt 格式，暂不支持 ZIP、7z、RAR</li>
+            </ul>
+            <button class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
+          </div>
+
+          <div id="loading-state" class="panel empty-state hidden">
+            <div class="spinner" aria-hidden="true"></div>
+            <h2 id="loading-title">正在读取归档…</h2>
+            <p id="loading-note">正在调用 PAKT 引擎。</p>
+          </div>
+
+          <div id="archive-view" class="panel table-panel hidden">
+            <div class="table-wrap">
+              <table class="entry-table">
+                <thead>
+                  <tr>
+                    <th class="col-select">选</th>
+                    <th class="col-path">路径</th>
+                    <th class="col-kind">类型</th>
+                    <th class="col-size">大小</th>
+                    <th class="col-mode">权限</th>
+                    <th class="col-time">修改时间</th>
+                    <th class="col-hash">哈希</th>
+                  </tr>
+                </thead>
+                <tbody id="entry-rows"></tbody>
+              </table>
+            </div>
+            <div class="table-footer">
+              <span id="table-summary">—</span>
+              <span id="operation-id" class="mono">operation —</span>
+            </div>
+          </div>
+
+          <div id="progress-panel" class="panel progress-panel hidden">
+            <div class="progress-head">
+              <div class="progress-heading">
+                <strong id="progress-title">准备中…</strong>
+                <span id="progress-detail" class="progress-detail">—</span>
+              </div>
+              <button id="cancel-operation-btn" class="btn btn-secondary btn-small" type="button" disabled>取消</button>
+            </div>
+            <div id="progress-track" class="progress-track indeterminate">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+            <p id="progress-note" class="hint progress-note">取消在数据块或文件边界生效；已解压的文件会保留，未写完的临时文件会清理。</p>
+          </div>
+
+          <div class="reports-dock">
+            <div id="extract-result" class="panel verify-result extract-result hidden">
+              <div class="verify-head">
+                <h2>提取报告</h2>
+                <span id="extract-badge" class="status-tag">—</span>
+              </div>
+              <div id="extract-body"></div>
+            </div>
+
+            <div id="verify-result" class="panel verify-result hidden">
+              <div class="verify-head">
+                <h2>整档校验报告</h2>
+                <span id="verify-badge" class="status-tag">—</span>
+              </div>
+              <div id="verify-body"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="statusbar">
+        <span class="status-left">PAKT-1</span>
+        <span class="status-right">v0.1.0-preview.1</span>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

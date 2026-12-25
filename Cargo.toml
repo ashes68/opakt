@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/opakt-pakt",
+    "crates/opakt-bridge",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0-preview.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.92"
+repository = "https://github.com/ashes68/opakt"
+
+[workspace.dependencies]
+# Pakt 0.0.0-preview.2 已发布 crates.io；按 pakt-engine 开发指南 §2.2 精确 pin 并提交 Cargo.lock。
+pakt-engine = "=0.0.0-preview.2"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+zeroize = "=1.9.2"
+tauri = { version = "=2.13.1" }
+tauri-build = { version = "=2.8.1" }
+tauri-plugin-dialog = "=2.9.0"
+
+# 与 Pakt workspace 保持一致：避免调试构建里 Argon2id 过慢。
+[profile.dev.package.argon2]
+opt-level = 3

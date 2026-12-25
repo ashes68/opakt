@@ -1,0 +1,11 @@
+[package]
+name = "opakt-pakt"
+description = "Opakt adapter for the PAKT-1 engine (probe, read, verify and extract)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+pakt-engine = { workspace = true }

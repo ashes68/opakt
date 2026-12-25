@@ -1,0 +1,42 @@
+# Opakt dependency policy (cargo-deny 0.22).
+# Mirrors Pakt's permissive-license policy; tighten or add exceptions only with review.
+
+# P0-A only ships and is verified on Windows x64; add other targets only after
+# their dependency graphs and builds are actually part of the gate.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "MIT-0",
+    "Unicode-3.0",
+    # Tauri 2 / tauri-utils / dirs transitive dependencies:
+    # cssparser, cssparser-macros, dtoa-short, option-ext, selectors (MPL-2.0);
+    # foldhash (Zlib). Distribution must include the corresponding notices and
+    # comply with MPL-2.0 file-level source obligations; P0 legal owner sign-off
+    # is still required before any release.
+    "MPL-2.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[advisories]
+ignore = []
