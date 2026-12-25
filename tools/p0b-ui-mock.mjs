@@ -97,7 +97,7 @@ await send("Runtime.enable");
 await send("Log.enable");
 
 await waitFor(
-  `document.readyState === "complete" && typeof document.getElementById("api-version")?.textContent === "string" && document.getElementById("api-version").textContent.includes("p0b-v1")`,
+  `document.readyState === "complete" && typeof document.getElementById("api-version")?.textContent === "string" && document.getElementById("api-version").textContent.includes("p0c-v1")`,
   "real app bootstrap",
 );
 await sleep(300);
@@ -113,6 +113,10 @@ const mockInstall = `(() => {
     callbackCountAtInstall: callbacks.length,
     pendingVerify: null,
     pendingExtract: null,
+    pendingPack: null,
+    packFilesQueue: [],
+    packFolderQueue: [],
+    packOutputQueue: [],
     destination: { destinationId: "dest-mock-000001", displayName: "模拟目标文件夹" },
   };
   window.__mock = mock;
@@ -188,6 +192,23 @@ const mockInstall = `(() => {
       mock.cancelled.push(args?.operationId);
       return respond(true, true);
     }
+    if (cmd === "opakt_pick_pack_files") {
+      const next = mock.packFilesQueue.length > 0 ? mock.packFilesQueue.shift() : [];
+      return respond(true, next);
+    }
+    if (cmd === "opakt_pick_pack_folder") {
+      const next = mock.packFolderQueue.length > 0 ? mock.packFolderQueue.shift() : null;
+      return respond(true, next);
+    }
+    if (cmd === "opakt_pick_pack_output") {
+      const next = mock.packOutputQueue.length > 0 ? mock.packOutputQueue.shift() : { ok: true, value: null };
+      return respond(next.ok, next.value);
+    }
+    if (cmd === "opakt_pack_archive") {
+      return new Promise((resolve) => {
+        mock.pendingPack = { resolve: (ok, value) => resolve(makeResponse(ok, value)), args };
+      });
+    }
     if (cmd === "opakt_set_theme") return respond(true, null);
     return respond(false, { code: "MOCK_UNKNOWN_COMMAND", message: String(cmd) });
   };
@@ -215,6 +236,16 @@ const mockInstall = `(() => {
   mock.rejectVerify = (value) => {
     const pending = mock.pendingVerify;
     mock.pendingVerify = null;
+    pending.resolve(false, value);
+  };
+  mock.resolvePack = (value) => {
+    const pending = mock.pendingPack;
+    mock.pendingPack = null;
+    pending.resolve(true, value);
+  };
+  mock.rejectPack = (value) => {
+    const pending = mock.pendingPack;
+    mock.pendingPack = null;
     pending.resolve(false, value);
   };
   return { callbackCountAtInstall: mock.callbackCountAtInstall };
@@ -281,7 +312,7 @@ const snap = () =>
 await evaluate(`document.querySelector("button.js-pick").click()`);
 await waitFor(`document.getElementById("entry-rows")?.children.length === 5`, "archive opened");
 let s = await snap();
-check("bootstrap.apiVersion", s.apiVersion === "p0b-v1 · P0-B", s.apiVersion);
+check("bootstrap.apiVersion", s.apiVersion === "p0c-v1 · P0-C", s.apiVersion);
 check("bootstrap.extractBarVisible", s.extractBarHidden === false, s.extractBarHidden);
 check("bootstrap.initialSelection", s.selectionCount === "已选 0 / 4 个文件", s.selectionCount);
 check("bootstrap.extractSelectedDisabled", s.extractSelectedDisabled === true, s.extractSelectedDisabled);
@@ -437,6 +468,153 @@ check("pickerCancel.idle", s.extractBarHidden === false && s.clearSelectionDisab
   selectAllDisabled: s.selectAllDisabled,
   clearSelectionDisabled: s.clearSelectionDisabled,
 });
+
+// 8) Pack flow: preflight, dedup sources, E_PATH preservation, password rules, progress, cancel, error, success.
+const packSnap = () => evaluate(`(() => ({
+  modalHidden: document.getElementById("pack-modal").classList.contains("hidden"),
+  modalErrorHidden: document.getElementById("pack-modal-error").classList.contains("hidden"),
+  modalError: document.getElementById("pack-modal-error").textContent,
+  sourceRows: document.querySelectorAll("#pack-source-list .pack-source-item").length,
+  sourceSummary: document.getElementById("pack-source-summary").textContent,
+  outputLabel: document.getElementById("pack-output-label").textContent,
+  passwordRowHidden: document.getElementById("pack-password-row").classList.contains("hidden"),
+  passwordVal: document.getElementById("pack-password-input").value,
+  confirmVal: document.getElementById("pack-password-confirm").value,
+  activeId: document.activeElement?.id ?? null,
+  progressHidden: document.getElementById("progress-panel").classList.contains("hidden"),
+  progressTitle: document.getElementById("progress-title").textContent,
+  progressDetail: document.getElementById("progress-detail").textContent,
+  progressFillWidth: document.getElementById("progress-fill").style.width,
+  cancelDisabled: document.getElementById("cancel-operation-btn").disabled,
+  packResultHidden: document.getElementById("pack-result").classList.contains("hidden"),
+  packBadge: document.getElementById("pack-badge").textContent,
+  packBody: document.getElementById("pack-body").textContent,
+  errorHidden: document.getElementById("error-banner").classList.contains("hidden"),
+  errorCode: document.getElementById("error-code").textContent,
+  rowsCount: document.querySelectorAll("#entry-rows tr").length,
+}))()`);
+
+await evaluate(`document.getElementById("pack-open-btn").click()`);
+let p = await packSnap();
+check("pack.openModal", p.modalHidden === false && p.sourceRows === 0 && p.passwordRowHidden === true, p);
+await evaluate(`document.getElementById("pack-start-btn").click()`);
+p = await packSnap();
+check("pack.preflightEmptySources", !p.modalErrorHidden && p.modalError.includes("添加") && p.modalHidden === false, p.modalError);
+
+await evaluate(`window.__mock.packFilesQueue.push([{ sourceId: "src-a", displayName: "readme.txt", kind: "file", sizeBytes: 1024 }]); document.getElementById("pack-add-files-btn").click(); true`);
+await waitFor(`document.querySelectorAll("#pack-source-list .pack-source-item").length === 1`, "first pack file added");
+await evaluate(`window.__mock.packFilesQueue.push([
+  { sourceId: "src-a", displayName: "readme.txt", kind: "file", sizeBytes: 1024 },
+  { sourceId: "src-b", displayName: "numbers.bin", kind: "file", sizeBytes: 2048 }
+]); document.getElementById("pack-add-files-btn").click(); true`);
+await waitFor(`document.querySelectorAll("#pack-source-list .pack-source-item").length === 2`, "dedup + second source");
+await evaluate(`window.__mock.packFolderQueue.push({ sourceId: "src-c", displayName: "docs", kind: "directory", sizeBytes: 4096 }); document.getElementById("pack-add-folder-btn").click(); true`);
+await waitFor(`document.querySelectorAll("#pack-source-list .pack-source-item").length === 3`, "folder source added");
+
+await evaluate(`document.getElementById("pack-start-btn").click()`);
+p = await packSnap();
+check("pack.preflightNoOutput", p.modalError.includes("保存位置") && p.modalHidden === false, p.modalError);
+
+await evaluate(`window.__mock.packOutputQueue.push({ ok: false, value: { code: "PAKT_ERROR", paktCode: 19, paktName: "E_PATH", message: "目标位置已存在同名文件，Opakt 不会覆盖已有文件。请换一个文件名。" } }); document.getElementById("pack-pick-output-btn").click(); true`);
+await waitFor(`!document.getElementById("pack-modal-error").classList.contains("hidden") && document.getElementById("pack-modal-error").textContent.includes("不会覆盖")`, "E_PATH inline error");
+p = await packSnap();
+check("pack.epathKeepsForm", p.sourceRows === 3 && p.modalHidden === false, p);
+
+await evaluate(`window.__mock.packOutputQueue.push({ ok: true, value: { outputId: "out-1", displayName: "资料备份.pakt", folderName: "备份目录" } }); document.getElementById("pack-pick-output-btn").click(); true`);
+await waitFor(`document.getElementById("pack-output-label").textContent.includes("资料备份.pakt")`, "output chosen");
+p = await packSnap();
+check("pack.outputLabelShown", p.outputLabel.includes("备份目录") && p.modalErrorHidden, p);
+
+await evaluate(`document.getElementById("pack-encrypt-password").click(); true`);
+await waitFor(`document.getElementById("pack-password-row").classList.contains("hidden") === false`, "password row shown");
+await evaluate(`document.getElementById("pack-start-btn").click()`);
+p = await packSnap();
+check("pack.emptyPasswordRejected", p.modalError.includes("不能为空") && p.activeId === "pack-password-input", { err: p.modalError, active: p.activeId });
+await evaluate(`document.getElementById("pack-password-input").value = "secret-1"; document.getElementById("pack-password-confirm").value = "secret-2"; document.getElementById("pack-start-btn").click()`);
+p = await packSnap();
+check("pack.mismatchPasswordRejected", p.modalError.includes("不一致") && p.activeId === "pack-password-confirm", { err: p.modalError, active: p.activeId });
+
+await evaluate(`(() => {
+  document.getElementById("pack-password-input").value = "secret-1";
+  document.getElementById("pack-password-confirm").value = "secret-1";
+  document.getElementById("pack-codec").value = "zstd";
+  document.getElementById("pack-compete").checked = true;
+  document.getElementById("pack-dict-auto").checked = true;
+  document.getElementById("pack-start-btn").click();
+  return true;
+})()`);
+await waitFor(`Boolean(window.__mock.pendingPack)`, "pack invoke started");
+p = await packSnap();
+check("pack.modalClosedAndClearedPassword", p.modalHidden === true && p.passwordVal === "" && p.confirmVal === "", p);
+check("pack.progressPanelShown", p.progressHidden === false && p.progressTitle.includes("正在新建压缩包") && p.cancelDisabled === true, p);
+
+const packArgs = await evaluate(`window.__mock.pendingPack.args`);
+check("pack.argsPayload", packArgs.encrypt === true && packArgs.password === "secret-1" && packArgs.sourceIds.join(",") === "src-a,src-b,src-c" && packArgs.options.codec === "zstd" && packArgs.options.compete === true && packArgs.options.dictAuto === true && packArgs.options.fec === "off", packArgs);
+
+await evaluate(`window.__mock.emit({ operationId: "op-pack-1", kind: "pack", phase: null, completedBricks: 0, totalBricks: null, processedBytes: 0, totalBytes: null })`);
+await evaluate(`window.__mock.emit({ operationId: "op-pack-1", kind: "pack", phase: "pack", completedBricks: 1, totalBricks: null, processedBytes: 3072, totalBytes: 6144 })`);
+await waitFor(`document.getElementById("progress-detail")?.textContent.includes("3.00 KiB")`, "pack progress detail");
+p = await packSnap();
+check("pack.byteProgress", p.progressDetail === "3.00 KiB / 6.00 KiB" && p.progressFillWidth === "50%" && p.progressTitle.includes("打包") && p.cancelDisabled === false, p);
+
+await evaluate(`document.getElementById("cancel-operation-btn").click()`);
+await waitFor(`document.getElementById("cancel-operation-btn")?.textContent === "正在取消…"`, "pack cancel clicked");
+await evaluate(`window.__mock.rejectPack({ code: "CANCELLED", paktCode: null, paktName: null, message: "打包已取消，未生成压缩包文件，临时文件已清理。" })`);
+await waitFor(`document.getElementById("pack-badge")?.textContent === "已取消"`, "pack cancelled badge");
+p = await packSnap();
+check("pack.cancelledClean", p.errorHidden === true && p.progressHidden === true && p.packBody.includes("临时文件已自动清理"), p);
+check("pack.cancelCalledWithId", (await evaluate(`window.__mock.cancelled`)).includes("op-pack-1"), await evaluate(`window.__mock.cancelled`));
+
+await evaluate(`document.getElementById("pack-open-btn").click()`);
+await waitFor(`document.getElementById("pack-modal")?.classList.contains("hidden") === false`, "reopen pack modal");
+p = await packSnap();
+check("pack.sourcesPreservedAfterCancel", p.sourceRows === 3 && p.passwordVal === "", p);
+
+await evaluate(`(() => {
+  document.getElementById("pack-encrypt-none").click();
+  document.getElementById("pack-codec").value = "auto";
+  document.getElementById("pack-compete").checked = false;
+  document.getElementById("pack-dict-auto").checked = false;
+  document.getElementById("pack-fec").value = "4,2";
+  document.getElementById("pack-start-btn").click();
+  return true;
+})()`);
+await waitFor(`Boolean(window.__mock.pendingPack)`, "pack fec error invoke");
+await evaluate(`window.__mock.rejectPack({ code: "PAKT_ERROR", paktCode: 1, paktName: "E_ARG", message: "开启 FEC 时输入数据不足一个完整条带（Pakt 规则 E_ARG）。请关闭纠错保护或换用 4:2 档。" })`);
+await waitFor(`document.getElementById("error-code")?.textContent.includes("E_ARG")`, "pack E_ARG banner");
+p = await packSnap();
+check("pack.argFailureShowsBannerOnly", p.errorHidden === false && p.packResultHidden === true && p.progressHidden === true, p);
+await evaluate(`document.getElementById("dismiss-error").click()`);
+
+await evaluate(`document.getElementById("pack-open-btn").click()`);
+await waitFor(`document.getElementById("pack-modal")?.classList.contains("hidden") === false`, "third open pack modal");
+await evaluate(`(() => {
+  document.getElementById("pack-fec").value = "off";
+  document.getElementById("pack-start-btn").click();
+  return true;
+})()`);
+await waitFor(`Boolean(window.__mock.pendingPack)`, "pack success invoke");
+await evaluate(`window.__mock.emit({ operationId: "op-pack-3", kind: "pack", phase: "pack", completedBricks: 3, totalBricks: null, processedBytes: 7168, totalBytes: 7168 })`);
+await evaluate(`window.__mock.resolvePack({
+  operationId: "op-pack-3", selectionId: "sel-new-pack-000001", outputName: "资料备份.pakt",
+  archiveBytes: 1024, logicalInputBytes: 7168, entryCount: 3, dataBricks: 4, totalBricks: 4,
+  plaintext: true, fec: false, codecLabel: "paktlz", dictionaryBytes: 0, dictAutoFallback: null,
+  merkleRootHex: "abcd1234567890"
+})`);
+await waitFor(`document.getElementById("pack-badge")?.textContent === "打包完成"`, "pack success badge");
+p = await packSnap();
+check("pack.successReport", p.errorHidden === true && p.packBody.includes("缩小 85.7%") && p.packBody.includes("PaktLZ") && p.packBody.includes("未附带签名块"), p.packBody);
+
+await evaluate(`document.getElementById("open-pack-result-btn").click()`);
+await waitFor(`document.querySelectorAll("#entry-rows tr").length === 5`, "open newly packed archive in list");
+p = await packSnap();
+check("pack.openInListWorks", p.rowsCount === 5, p.rowsCount);
+
+await evaluate(`document.getElementById("pack-open-btn").click()`);
+await waitFor(`document.getElementById("pack-modal")?.classList.contains("hidden") === false`, "open modal for esc test");
+await evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); true`);
+await waitFor(`document.getElementById("pack-modal")?.classList.contains("hidden") === true`, "escape closes pack modal");
+check("pack.escapeCloses", true, null);
 
 const issues = cdpEvents
   .filter((event) => {

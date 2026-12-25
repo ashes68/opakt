@@ -11,6 +11,7 @@ apps/desktop/src-tauri/gen/
 *.log
 /p0a-*.json
 /p0b-*.json
+/p0c-*.json
 
 # Internal development documents & notes — kept locally only, NOT published
 /docs/*

@@ -85,23 +85,26 @@ const PLAIN_ROOT: &str = "dad0be79634db02deb601dc231b9ffad941fc9c9337051876c3f6d
 const ENCRYPTED_ROOT: &str = "a05ba5fbaf2837d143b351e0b82d33e5c21d61e2a3e9432e3573ffa9c6d5fef0";
 
 #[test]
-fn capabilities_are_honest_about_p0b_scope() {
+fn capabilities_are_honest_about_pack_and_read_scope() {
     let service = OpaktService::new();
     let caps = service.capabilities();
-    assert_eq!(caps.api_version, "p0b-v1");
+    assert_eq!(caps.api_version, "p0c-v1");
     assert_eq!(caps.phase, PHASE_NAME);
-    assert_eq!(PHASE_NAME, "P0-B");
+    assert_eq!(PHASE_NAME, "P0-C");
     assert!(caps.offline_only);
     assert_eq!(caps.formats.len(), 1);
     let pakt = &caps.formats[0];
     assert_eq!(pakt.id, "pakt");
     assert!(pakt.read);
-    assert!(!pakt.write);
+    assert!(pakt.write);
     assert!(pakt.list);
     assert!(pakt.verify);
     assert!(pakt.extract_member);
     assert!(pakt.notes.contains("取消"));
-    assert!(caps.notes.iter().any(|note| note.contains("提取")));
+    assert!(caps
+        .notes
+        .iter()
+        .any(|note| note.contains("提取") || note.contains("压缩包")));
 }
 
 #[test]

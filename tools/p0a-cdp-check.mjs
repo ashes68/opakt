@@ -103,6 +103,10 @@ const snapshotExpression = `(() => {
       Boolean(document.getElementById("progress-panel")) &&
       Boolean(document.getElementById("extract-result")) &&
       Boolean(document.getElementById("cancel-operation-btn")),
+    packOpenPresent: Boolean(document.getElementById("pack-open-btn")),
+    packOpenDisabled: document.getElementById("pack-open-btn")?.disabled ?? null,
+    packModalHidden: hidden("pack-modal"),
+    packResultHidden: hidden("pack-result"),
     scriptSources: Array.from(document.scripts).map((script) => script.src),
     styleSheetCount: document.styleSheets.length,
     tauriGlobalsPresent: "__TAURI_INTERNALS__" in window || "__TAURI__" in window,
@@ -119,7 +123,7 @@ for (let attempt = 0; attempt < 60; attempt += 1) {
     returnByValue: true,
   });
   snapshot = result.result?.value ?? null;
-  if (snapshot && typeof snapshot.apiVersion === "string" && snapshot.apiVersion.includes("P0-B")) {
+  if (snapshot && typeof snapshot.apiVersion === "string" && snapshot.apiVersion.includes("P0-C")) {
     break;
   }
   await sleep(200);
@@ -143,8 +147,8 @@ const issues = events
 
 const capabilitiesLoaded =
   typeof snapshot?.apiVersion === "string" &&
-  snapshot.apiVersion.includes("p0b-v1") &&
-  snapshot.apiVersion.includes("P0-B") &&
+  snapshot.apiVersion.includes("p0c-v1") &&
+  snapshot.apiVersion.includes("P0-C") &&
   typeof snapshot.capabilityText === "string" &&
   snapshot.capabilityText.includes("PAKT-1") &&
   snapshot.capabilityText.includes("提取");
@@ -156,9 +160,14 @@ const extractControlsReady =
   snapshot.extractAllDisabled === true &&
   snapshot.extractSelectedDisabled === true &&
   snapshot.cancelDisabled === true;
+const packUiReady =
+  snapshot?.packOpenPresent === true &&
+  snapshot.packOpenDisabled === false &&
+  snapshot.packModalHidden === true &&
+  snapshot.packResultHidden === true;
 const errorBannerHidden = snapshot?.errorHidden === true;
 const hasExceptions = issues.some((issue) => issue.method === "Runtime.exceptionThrown");
-const ok = capabilitiesLoaded && extractControlsReady && errorBannerHidden && !hasExceptions;
+const ok = capabilitiesLoaded && extractControlsReady && packUiReady && errorBannerHidden && !hasExceptions;
 
 console.log(
   JSON.stringify(

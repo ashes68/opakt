@@ -1,7 +1,7 @@
 use opakt_bridge::{
     BridgeError, CapabilitiesDto, DestinationDto, ExtractArchiveDto, ExtractFailureDto,
-    OpaktService, OpenArchiveDto, OperationEventDto, ProbeArchiveDto, SelectionDto,
-    VerifyArchiveDto, OPERATION_EVENT_NAME,
+    OpaktService, OpenArchiveDto, OperationEventDto, PackArchiveDto, PackOptionsDto, PackOutputDto,
+    PackSourceDto, ProbeArchiveDto, SelectionDto, VerifyArchiveDto, OPERATION_EVENT_NAME,
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -222,6 +222,157 @@ fn opakt_cancel_operation(
     state.service.cancel_operation(&operation_id)
 }
 
+#[tauri::command]
+async fn opakt_pick_pack_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<PackSourceDto>, BridgeError> {
+    #[cfg(desktop)]
+    {
+        let dialog_app = app.clone();
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            dialog_app.dialog().file().blocking_pick_files()
+        })
+        .await
+        .map_err(|_| BridgeError::internal())?;
+        let Some(files) = picked else {
+            return Ok(Vec::new());
+        };
+        let mut paths = Vec::with_capacity(files.len());
+        for f in files {
+            paths.push(
+                f.into_path()
+                    .map_err(|_| BridgeError::invalid_pack_source())?,
+            );
+        }
+        let service = state.service.clone();
+        run_service(service, move |service| {
+            let mut out = Vec::with_capacity(paths.len());
+            for path in paths {
+                out.push(service.register_pack_source(path)?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, state);
+        Err(BridgeError {
+            code: "INVALID_SELECTION".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "当前平台尚未接入打包文件选择，请先在桌面端使用新建压缩包。".to_string(),
+        })
+    }
+}
+
+#[tauri::command]
+async fn opakt_pick_pack_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<PackSourceDto>, BridgeError> {
+    #[cfg(desktop)]
+    {
+        let dialog_app = app.clone();
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            dialog_app.dialog().file().blocking_pick_folder()
+        })
+        .await
+        .map_err(|_| BridgeError::internal())?;
+        let Some(folder) = picked else {
+            return Ok(None);
+        };
+        let path = folder
+            .into_path()
+            .map_err(|_| BridgeError::invalid_pack_source())?;
+        let service = state.service.clone();
+        let source =
+            run_service(service, move |service| service.register_pack_source(path)).await?;
+        Ok(Some(source))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, state);
+        Err(BridgeError {
+            code: "INVALID_DESTINATION".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "当前平台尚未接入打包目录选择，请先在桌面端使用新建压缩包。".to_string(),
+        })
+    }
+}
+
+#[tauri::command]
+async fn opakt_pick_pack_output(
+    app: AppHandle,
+    default_name: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Option<PackOutputDto>, BridgeError> {
+    #[cfg(desktop)]
+    {
+        let dialog_app = app.clone();
+        let name = default_name
+            .filter(|s| !s.is_empty() && !s.contains(['/', '\\']))
+            .unwrap_or_else(|| "archive.pakt".to_string());
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            dialog_app
+                .dialog()
+                .file()
+                .add_filter("PAKT 归档", &["pakt"])
+                .set_file_name(name)
+                .blocking_save_file()
+        })
+        .await
+        .map_err(|_| BridgeError::internal())?;
+        let Some(file) = picked else {
+            return Ok(None);
+        };
+        let path = file
+            .into_path()
+            .map_err(|_| BridgeError::invalid_pack_output())?;
+        let service = state.service.clone();
+        let output =
+            run_service(service, move |service| service.register_pack_output(path)).await?;
+        Ok(Some(output))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, default_name, state);
+        Err(BridgeError {
+            code: "INVALID_OUTPUT".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "当前平台尚未接入压缩包保存位置选择，请先在桌面端使用新建压缩包。".to_string(),
+        })
+    }
+}
+
+#[tauri::command]
+async fn opakt_pack_archive(
+    source_ids: Vec<String>,
+    output_id: String,
+    encrypt: bool,
+    password: Option<String>,
+    options: PackOptionsDto,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PackArchiveDto, BridgeError> {
+    let observer = progress_observer(app);
+    let service = state.service.clone();
+    run_service(service, move |service| {
+        service.pack_archive_controlled(
+            &source_ids,
+            &output_id,
+            encrypt,
+            password,
+            &options,
+            observer,
+        )
+    })
+    .await
+}
+
 #[cfg(desktop)]
 fn surface_background_color(is_dark: bool) -> tauri::window::Color {
     if is_dark {
@@ -285,7 +436,11 @@ pub fn run() -> tauri::Result<()> {
             opakt_verify_archive,
             opakt_extract_archive,
             opakt_cancel_operation,
-            opakt_set_theme
+            opakt_set_theme,
+            opakt_pick_pack_files,
+            opakt_pick_pack_folder,
+            opakt_pick_pack_output,
+            opakt_pack_archive
         ])
         .run(tauri::generate_context!())
 }

@@ -18,7 +18,7 @@
             </svg>
           </div>
           <div class="brand-name">Opakt</div>
-          <span class="version-badge" title="Opakt v0.1.0-preview.1">预览版</span>
+          <span class="version-badge" title="Opakt v0.1.0-preview.2">预览版</span>
         </div>
 
         <div class="topbar-actions">
@@ -77,6 +77,7 @@
             </div>
           </div>
 
+          <button id="pack-open-btn" class="btn" type="button" title="新建一个 .pakt 压缩包">新建压缩包…</button>
           <button id="pick-btn" class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
         </div>
       </header>
@@ -217,11 +218,11 @@
               </svg>
             </div>
             <h2>选择一个 .pakt 归档开始</h2>
-            <p>浏览和校验 .pakt 归档，支持全部或所选文件解压。</p>
+            <p>浏览、校验和解压 .pakt 归档，也可以新建压缩包。</p>
             <ul class="empty-points">
               <li>查看文件列表并按路径筛选</li>
-              <li>整档校验，或解压全部 / 所选文件</li>
-              <li>解压不会覆盖已有文件；取消时已解压的文件会保留</li>
+              <li>整档校验、解压全部/所选文件，或新建压缩包</li>
+              <li>已有同名文件不会被覆盖；取消时已解压的文件会保留</li>
               <li>目前仅支持 .pakt 格式，暂不支持 ZIP、7z、RAR</li>
             </ul>
             <button class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
@@ -286,14 +287,130 @@
               </div>
               <div id="verify-body"></div>
             </div>
+
+            <div id="pack-result" class="panel verify-result pack-report-card hidden">
+              <div class="verify-head">
+                <h2>打包报告</h2>
+                <span id="pack-badge" class="status-tag">—</span>
+              </div>
+              <div id="pack-body"></div>
+            </div>
           </div>
         </section>
       </main>
 
       <footer class="statusbar">
         <span class="status-left">PAKT-1</span>
-        <span class="status-right">v0.1.0-preview.1</span>
+        <span class="status-right">v0.1.0-preview.2</span>
       </footer>
+    </div>
+
+    <div id="pack-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pack-modal-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="pack-modal-title" class="modal-title">新建压缩包</h2>
+          <button id="pack-close-btn" class="icon-btn modal-close" type="button" aria-label="关闭新建压缩包对话框">×</button>
+        </div>
+
+        <section class="pack-section">
+          <div class="pack-label-row">
+            <span>要打包的内容（<span id="pack-source-summary">尚未添加</span>）</span>
+            <span class="pack-btn-group">
+              <button id="pack-add-files-btn" class="btn btn-small" type="button">添加文件…</button>
+              <button id="pack-add-folder-btn" class="btn btn-small" type="button">添加文件夹…</button>
+            </span>
+          </div>
+          <div id="pack-source-list" class="pack-source-list"></div>
+          <p class="pack-hint-line">可以混合添加多个文件和文件夹；打包后每个文件/文件夹会作为压缩包内的顶层条目存放，原始文件不会被修改。</p>
+        </section>
+
+        <section class="pack-section">
+          <div class="pack-label-row">
+            <span>保存位置</span>
+            <button id="pack-pick-output-btn" class="btn btn-small btn-secondary" type="button">选择保存位置…</button>
+          </div>
+          <div id="pack-output-label" class="pack-output-box">尚未选择保存位置</div>
+          <p class="pack-hint-line">不会覆盖已有文件：如果选择的文件已经存在，请换一个新的文件名。</p>
+        </section>
+
+        <section class="pack-section">
+          <div class="pack-grid">
+            <div class="pack-field pack-span-full">
+              <span class="field-label">加密方式</span>
+              <div class="radio-group">
+                <label>
+                  <input id="pack-encrypt-none" name="pack-encrypt-mode" type="radio" value="plain" checked />
+                  不加密
+                </label>
+                <label>
+                  <input id="pack-encrypt-password" name="pack-encrypt-mode" type="radio" value="password" />
+                  口令加密
+                </label>
+              </div>
+            </div>
+
+            <div id="pack-password-row" class="pack-field pack-span-full hidden">
+              <div class="password-inputs-grid">
+                <label class="field-label" for="pack-password-input">
+                  口令
+                  <input id="pack-password-input" class="field-input" type="password" autocomplete="off" placeholder="输入口令" />
+                </label>
+                <label class="field-label" for="pack-password-confirm">
+                  确认口令
+                  <input id="pack-password-confirm" class="field-input" type="password" autocomplete="off" placeholder="再次输入口令" />
+                </label>
+              </div>
+              <label class="check-row show-password-row">
+                <input id="pack-show-password" type="checkbox" />
+                显示口令（方便核对输入）
+              </label>
+            </div>
+
+            <label class="pack-field field-label" for="pack-codec">
+              压缩方式
+              <select id="pack-codec" class="field-input">
+                <option value="auto">自动（默认 PaktLZ，快速兼顾压缩率）</option>
+                <option value="paktlz">PaktLZ（自研快速压缩）</option>
+                <option value="zstd">Zstandard（通用压缩）</option>
+                <option value="xz">XZ（高压缩率，耗时较长）</option>
+                <option value="store">仅存储（不压缩，速度最快）</option>
+              </select>
+            </label>
+
+            <label class="pack-field field-label" for="pack-fec">
+              纠错保护（FEC）
+              <select id="pack-fec" class="field-input">
+                <option value="off">关闭（默认）</option>
+                <option value="16,2">标准 FEC 16:2（适合较大归档）</option>
+                <option value="4,2">紧凑 FEC 4:2（适合较小归档）</option>
+              </select>
+            </label>
+
+            <label class="check-row pack-span-full">
+              <input id="pack-compete" type="checkbox" />
+              逐块自动竞争编码（compete，自动挑选每块最合适的压缩方式，耗时略增）
+            </label>
+
+            <label class="check-row pack-span-full">
+              <input id="pack-dict-auto" type="checkbox" />
+              训练共享字典（适合打包大量相似小文件，数据量不足时自动回退）
+            </label>
+          </div>
+          <p class="pack-hint-line">
+            提示：开启纠错保护（FEC）需要至少凑满一个完整数据条带，文件太小仍开启时 Pakt 会拒绝并返回参数错误（E_ARG），不会留下坏包。
+          </p>
+        </section>
+
+        <div id="pack-modal-error" class="pack-modal-error hidden" role="alert"></div>
+
+        <div class="modal-actions">
+          <p class="modal-hint">打包只生成一个新文件；中途取消或失败不会留下半截压缩包。</p>
+          <div class="modal-actions-btns">
+            <button id="pack-cancel-btn" class="btn" type="button">关闭</button>
+            <button id="pack-start-btn" class="btn btn-primary" type="button">开始打包</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

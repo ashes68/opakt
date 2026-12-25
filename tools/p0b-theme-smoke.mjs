@@ -183,7 +183,7 @@ const snapExpr = `(() => {
 // Clean state -> default "system"
 await evaluate(`(() => { localStorage.removeItem("opakt-theme-mode"); localStorage.removeItem("opakt-ui-theme"); return true; })()`);
 await send("Page.reload", { ignoreCache: true });
-await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0b-v1")`, "app bootstrap");
+await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0c-v1")`, "app bootstrap");
 await sleep(350);
 
 await setSystemDark(false);
@@ -238,7 +238,7 @@ if (process.platform === "win32") {
 // Reload persistence for dark
 await resetMedia();
 await send("Page.reload", { ignoreCache: true });
-await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0b-v1")`, "reload dark persisted");
+await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0c-v1")`, "reload dark persisted");
 await sleep(300);
 s = await evaluate(snapExpr);
 check("manualDark.survivesReload", s.theme === "dark" && s.isDarkBg === true, { theme: s.theme, bg: s.bg });

@@ -71,7 +71,7 @@ async function setViewport(width, height) {
 async function setTheme(mode) {
   await evaluate(`localStorage.setItem("opakt-theme-mode", ${JSON.stringify(mode)}); true`);
   await send("Page.reload", { ignoreCache: true });
-  await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0b-v1")`, "reload");
+  await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0c-v1")`, "reload");
   await evaluate(MOCK_SOURCE);
   await sleep(200);
 }

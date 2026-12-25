@@ -6,19 +6,26 @@
 //! * whole-archive verification, with optional progress/cancellation
 //!   (`verify_archive_source_with_control`);
 //! * full or selected-regular-file extraction, with progress/cancellation and
-//!   the structured Pakt extract report (`extract_archive_with_control`).
+//!   the structured Pakt extract report (`extract_archive_with_control`);
+//! * new-archive creation (`pack_paths_with_control`) aligned with Pakt CLI
+//!   `pack` defaults: PaktLz FAST when `--codec` is omitted (Store base under
+//!   `--compete`), `portable` name policy, content hashes on, optional FEC and
+//!   shared-dictionary training, with progress and cooperative cancellation.
 //!
-//! Writes to `.pakt` archives (pack/sign/repair/rekey), recipient keys and
-//! identity files remain outside this adapter. Only `pakt-engine`'s public
-//! crate-root exports are used here; no `pakt-cli` and no private modules.
+//! In-place modification of existing archives, signing (`signing_key`),
+//! recipient-key encryption, identity files, repair and rekey remain outside
+//! this adapter. Only `pakt-engine`'s public crate-root exports are used here;
+//! no `pakt-cli` and no private modules.
 
 use pakt_engine::{
     extract_archive_with_control as pakt_extract_archive_with_control, inspect_archive_source,
-    verify_archive_source_with_control, ArchiveReader, EngineError, ErrorCode, ExtractFailure,
-    ExtractOptions, ExtractReport, ExtractWarningKind, ExtractedKind, FileSource, OperationControl,
+    pack_paths_with_control as pakt_pack_paths_with_control, verify_archive_source_with_control,
+    ArchiveReader, Codec, EngineError, ErrorCode, ExtractFailure, ExtractOptions, ExtractReport,
+    ExtractWarningKind, ExtractedKind, FecParams, FileSource, OperationControl, PackOptions,
     PaktError, ProgressEvent, ProgressObserver, ProgressPhase, ReadOptions, Secret,
+    NAME_POLICY_PORTABLE,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use pakt_engine::CancelToken;
 
@@ -541,6 +548,199 @@ fn extract_report_from_pakt(report: ExtractReport) -> PaktExtractReport {
             })
             .collect(),
     }
+}
+
+/// Pakt `ErrorCode::Path` numeric code (`E_PATH`).
+pub fn e_path_pakt_code() -> u8 {
+    ErrorCode::Path.code()
+}
+
+/// Pakt `ErrorCode::Arg` numeric code (`E_ARG`).
+pub fn e_arg_pakt_code() -> u8 {
+    ErrorCode::Arg.code()
+}
+
+/// Codecs exposed by Pakt CLI `pack --codec` (`store`, `paktlz`, `zstd`, `xz`).
+///
+/// Experimental `paktlz-hc` is intentionally not exposed, matching Pakt CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackCodec {
+    Store,
+    PaktLz,
+    Zstd,
+    Xz,
+}
+
+impl PackCodec {
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "store" => Some(Self::Store),
+            "paktlz" => Some(Self::PaktLz),
+            "zstd" => Some(Self::Zstd),
+            "xz" => Some(Self::Xz),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Store => "store",
+            Self::PaktLz => "paktlz",
+            Self::Zstd => "zstd",
+            Self::Xz => "xz",
+        }
+    }
+
+    fn to_engine(self) -> Codec {
+        match self {
+            Self::Store => Codec::Store,
+            Self::PaktLz => Codec::PaktLz,
+            Self::Zstd => Codec::Zstd,
+            Self::Xz => Codec::Xz,
+        }
+    }
+}
+
+/// User-facing pack configuration aligned with Pakt CLI `pack` defaults.
+///
+/// Note that `pakt_engine::PackOptions::default()` uses `Store` (no compression),
+/// whereas Pakt CLI `pack` defaults to `paktlz` FAST (4 MiB frames) unless
+/// `--compete` is given. This config mirrors the CLI rule:
+/// `codec.unwrap_or(if compete { Store } else { PaktLz })`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PackConfig {
+    /// `None` means the user did not explicitly pick a codec (`--codec` omitted).
+    pub codec: Option<PackCodec>,
+    /// `--compete`: choose a codec per data frame.
+    pub compete: bool,
+    /// Optional Reed-Solomon FEC `(k, r)` parameters. Valid ranges follow Pakt:
+    /// `k` in `4..=64`, `r` in `1..=8`, `k + r <= 255`.
+    pub fec: Option<(u16, u16)>,
+    /// `--dict auto`: train a shared dictionary when Pakt's size/count thresholds are met.
+    pub dict_auto: bool,
+}
+
+impl PackConfig {
+    pub fn validate(&self) -> Result<(), PaktFailure> {
+        if let Some((k, r)) = self.fec {
+            FecParams::new(k, r).map_err(|_| PaktFailure::argument())?;
+        }
+        Ok(())
+    }
+}
+
+/// Summary of a completed new-archive pack, mirroring Pakt `PackSummary`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackedArchive {
+    pub archive_len: u64,
+    pub entry_count: usize,
+    pub total_bricks: u64,
+    pub data_bricks: u64,
+    pub manifest_brick_count: u32,
+    pub logical_input_bytes: u64,
+    pub merkle_root: [u8; 32],
+    pub dictionary_bytes: usize,
+    pub dict_auto_fallback: Option<&'static str>,
+    pub signed: bool,
+    pub plaintext: bool,
+    pub fec: bool,
+    /// `"paktlz"`, `"store"`, `"zstd"`, `"xz"` when fixed, or `"compete"` when `--compete` is on.
+    pub codec_label: String,
+}
+
+/// Create a brand-new `.pakt` archive with progress snapshots and cooperative cancellation.
+///
+/// Semantics match Pakt `pack_paths_with_control` and CLI `pack`:
+/// * `inputs` must contain at least one file or directory; symlinks are rejected (`E_PATH`);
+/// * `out_path` **must not exist** (`E_PATH` otherwise) — existing files are never overwritten;
+/// * output is written to a same-directory temporary file and atomically renamed only on
+///   full success; failure or cancellation removes temporary output and never creates
+///   a partial archive at `out_path`;
+/// * `Credential::Password("")` is rejected (`E_ARG`), matching CLI `password must not be empty`.
+pub fn pack_archive_with_control(
+    out_path: &Path,
+    inputs: &[PathBuf],
+    credential: Credential<'_>,
+    config: &PackConfig,
+    cancel: &CancelToken,
+    observer: impl Fn(PaktProgress) + Send + Sync,
+) -> Result<PackedArchive, PaktFailure> {
+    if inputs.is_empty() {
+        return Err(PaktFailure::argument());
+    }
+    if let Credential::Password(password) = credential {
+        if password.is_empty() {
+            return Err(PaktFailure::argument());
+        }
+    }
+    config.validate()?;
+
+    let engine_codec = config
+        .codec
+        .map(PackCodec::to_engine)
+        .unwrap_or(if config.compete {
+            Codec::Store
+        } else {
+            Codec::PaktLz
+        });
+    let codec_label = if config.compete {
+        "compete".to_string()
+    } else {
+        config
+            .codec
+            .unwrap_or(PackCodec::PaktLz)
+            .label()
+            .to_string()
+    };
+    let fec_params = match config.fec {
+        Some((k, r)) => Some(FecParams::new(k, r).map_err(|_| PaktFailure::argument())?),
+        None => None,
+    };
+
+    let options = PackOptions {
+        codec: engine_codec,
+        compete: config.compete,
+        content_hash: true,
+        filters: Vec::new(),
+        dict_auto: config.dict_auto,
+        isolate: false,
+        fec: fec_params,
+        name_policy: NAME_POLICY_PORTABLE,
+        signing_key: None,
+    };
+
+    let progress = |event: ProgressEvent| observer(progress_from_pakt(event));
+    let control = OperationControl {
+        progress: Some(&progress as &dyn ProgressObserver),
+        cancel: Some(cancel),
+    };
+
+    let summary =
+        pakt_pack_paths_with_control(out_path, inputs, credential.as_pakt(), &options, control)
+            .map_err(|error| {
+                // Keep the same defensive cancellation-sentinel mapping as extraction.
+                if cancel.is_cancelled() && is_preview2_cancel_sentinel(&error) {
+                    PaktFailure::cancelled()
+                } else {
+                    PaktFailure::from_engine(error)
+                }
+            })?;
+
+    Ok(PackedArchive {
+        archive_len: summary.archive_len,
+        entry_count: summary.entry_count,
+        total_bricks: summary.total_bricks,
+        data_bricks: summary.data_bricks,
+        manifest_brick_count: summary.manifest_brick_count,
+        logical_input_bytes: summary.logical_input_bytes,
+        merkle_root: summary.merkle_root,
+        dictionary_bytes: summary.dictionary_bytes,
+        dict_auto_fallback: summary.dict_auto_fallback,
+        signed: summary.signed,
+        plaintext: matches!(credential, Credential::Plaintext),
+        fec: config.fec.is_some(),
+        codec_label,
+    })
 }
 
 /// Human-readable PAKT name-policy label. `0` is loose, `1` is portable

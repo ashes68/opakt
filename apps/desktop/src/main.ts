@@ -142,9 +142,10 @@ type BusyKind =
   | "opening"
   | "verifying"
   | "pickingDestination"
-  | "extracting";
+  | "extracting"
+  | "packing";
 
-type OperationKind = "verify" | "extract";
+type OperationKind = "verify" | "extract" | "pack";
 type ExtractMode = "full" | "selected";
 
 type OperationState = {
@@ -162,6 +163,43 @@ type ExtractAttempt = {
   memberCount: number;
   destinationName: string;
   operationId: string | null;
+};
+
+type PackSource = {
+  sourceId: string;
+  displayName: string;
+  kind: string;
+  sizeBytes: number;
+};
+
+type PackOutput = {
+  outputId: string;
+  displayName: string;
+  folderName: string;
+};
+
+type PackOptionsPayload = {
+  codec: string;
+  compete: boolean;
+  fec: string;
+  dictAuto: boolean;
+};
+
+type PackArchive = {
+  operationId: string;
+  selectionId: string | null;
+  outputName: string;
+  archiveBytes: number;
+  logicalInputBytes: number;
+  entryCount: number;
+  dataBricks: number;
+  totalBricks: number;
+  plaintext: boolean;
+  fec: boolean;
+  codecLabel: string;
+  dictionaryBytes: number;
+  dictAutoFallback: string | null;
+  merkleRootHex: string;
 };
 
 const state: {
@@ -182,6 +220,13 @@ const state: {
   error: BridgeError | null;
   busy: BusyKind | null;
   search: string;
+  packSources: PackSource[];
+  packOutput: PackOutput | null;
+  packResult: PackArchive | null;
+  packCancelled: boolean;
+  packModalOpen: boolean;
+  packModalError: string | null;
+  packEncryptMode: "plain" | "password";
 } = {
   capabilities: null,
   selection: null,
@@ -200,6 +245,13 @@ const state: {
   error: null,
   busy: null,
   search: "",
+  packSources: [],
+  packOutput: null,
+  packResult: null,
+  packCancelled: false,
+  packModalOpen: false,
+  packModalError: null,
+  packEncryptMode: "plain",
 };
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -268,6 +320,31 @@ const elements = {
   stateMember: byId<HTMLDivElement>("state-member"),
   stateVerify: byId<HTMLDivElement>("state-verify"),
   stateSignature: byId<HTMLDivElement>("state-signature"),
+  packOpenBtn: byId<HTMLButtonElement>("pack-open-btn"),
+  packResult: byId<HTMLDivElement>("pack-result"),
+  packBadge: byId<HTMLSpanElement>("pack-badge"),
+  packBody: byId<HTMLDivElement>("pack-body"),
+  packModal: byId<HTMLDivElement>("pack-modal"),
+  packCloseBtn: byId<HTMLButtonElement>("pack-close-btn"),
+  packAddFilesBtn: byId<HTMLButtonElement>("pack-add-files-btn"),
+  packAddFolderBtn: byId<HTMLButtonElement>("pack-add-folder-btn"),
+  packSourceSummary: byId<HTMLSpanElement>("pack-source-summary"),
+  packSourceList: byId<HTMLDivElement>("pack-source-list"),
+  packPickOutputBtn: byId<HTMLButtonElement>("pack-pick-output-btn"),
+  packOutputLabel: byId<HTMLDivElement>("pack-output-label"),
+  packEncryptNone: byId<HTMLInputElement>("pack-encrypt-none"),
+  packEncryptPassword: byId<HTMLInputElement>("pack-encrypt-password"),
+  packPasswordRow: byId<HTMLDivElement>("pack-password-row"),
+  packPasswordInput: byId<HTMLInputElement>("pack-password-input"),
+  packPasswordConfirm: byId<HTMLInputElement>("pack-password-confirm"),
+  packShowPassword: byId<HTMLInputElement>("pack-show-password"),
+  packCodec: byId<HTMLSelectElement>("pack-codec"),
+  packFec: byId<HTMLSelectElement>("pack-fec"),
+  packCompete: byId<HTMLInputElement>("pack-compete"),
+  packDictAuto: byId<HTMLInputElement>("pack-dict-auto"),
+  packModalError: byId<HTMLDivElement>("pack-modal-error"),
+  packCancelBtn: byId<HTMLButtonElement>("pack-cancel-btn"),
+  packStartBtn: byId<HTMLButtonElement>("pack-start-btn"),
 };
 
 function normalizeError(raw: unknown): BridgeError {
@@ -538,7 +615,7 @@ function renderCapabilities(): void {
         `tag ${format.extractMember ? "tag-on" : "tag-off"}`,
         format.extractMember ? "提取" : "提取关闭",
       ),
-      createElement("span", `tag ${format.write ? "tag-on" : "tag-off"}`, format.write ? "写入" : "写入关闭"),
+      createElement("span", `tag ${format.write ? "tag-on" : "tag-off"}`, format.write ? "打包" : "打包关闭"),
     );
     row.append(name, tags);
     fragment.append(row);
@@ -919,7 +996,7 @@ function renderTable(): void {
       } else {
         elements.emptyState.querySelector("h2")!.textContent = "选择一个 .pakt 归档开始";
         elements.emptyState.querySelector("p")!.textContent =
-          "浏览和校验 .pakt 归档，支持全部或所选文件解压。目前仅支持 .pakt 格式。";
+          "浏览、校验和解压 .pakt 归档，也可以新建压缩包。目前仅支持 .pakt 格式。";
       }
     }
     return;
@@ -989,7 +1066,8 @@ function renderTable(): void {
 }
 
 function renderProgress(): void {
-  const active = state.busy === "verifying" || state.busy === "extracting";
+  const active =
+    state.busy === "verifying" || state.busy === "extracting" || state.busy === "packing";
   elements.progressPanel.classList.toggle("hidden", !active);
   if (!active) {
     elements.progressTrack.classList.remove("indeterminate");
@@ -997,7 +1075,8 @@ function renderProgress(): void {
     return;
   }
 
-  const expectedKind: OperationKind = state.busy === "verifying" ? "verify" : "extract";
+  const expectedKind: OperationKind =
+    state.busy === "verifying" ? "verify" : state.busy === "packing" ? "pack" : "extract";
   const operation =
     state.operation && state.operation.kind === expectedKind ? state.operation : null;
   const pending = state.pendingExtract;
@@ -1008,6 +1087,8 @@ function renderProgress(): void {
       pending?.mode === "selected"
         ? `正在提取所选 ${pending.memberCount} 个文件`
         : "正在全部提取";
+  } else if (expectedKind === "pack") {
+    title = "正在新建压缩包";
   }
   const phase = operation?.phase ?? null;
   let detail = "准备中…";
@@ -1021,7 +1102,7 @@ function renderProgress(): void {
       } else {
         detail = `${operation.completedBricks} 砖`;
       }
-    } else if (phase === "streamFile" || phase === "extract") {
+    } else if (phase === "streamFile" || phase === "extract" || phase === "pack") {
       if (operation.totalBytes !== null && operation.totalBytes > 0) {
         percent = Math.min(100, (operation.processedBytes / operation.totalBytes) * 100);
         detail = `${formatBytes(operation.processedBytes)} / ${formatBytes(operation.totalBytes)}`;
@@ -1043,7 +1124,10 @@ function renderProgress(): void {
   elements.progressTrack.classList.toggle("indeterminate", percent === null);
   elements.progressFill.style.width = percent === null ? "35%" : `${percent.toFixed(1)}%`;
   const operationPrefix = operation ? `任务 ${operation.operationId} · ` : "";
-  elements.progressNote.textContent = `${operationPrefix}点击取消后，当前文件或当前数据块处理完即停止；已解压的文件会保留，未写完的临时文件会被清理。`;
+  elements.progressNote.textContent =
+    expectedKind === "pack"
+      ? `${operationPrefix}点击取消后，当前文件或当前数据块处理完即停止；取消或失败不会留下未完成的压缩包，也不会改动原始文件。`
+      : `${operationPrefix}点击取消后，当前文件或当前数据块处理完即停止；已解压的文件会保留，未写完的临时文件会被清理。`;
   elements.cancelOperationBtn.disabled = !operation || state.cancelRequested;
   elements.cancelOperationBtn.textContent = state.cancelRequested ? "正在取消…" : "取消";
 }
@@ -1246,15 +1330,24 @@ function render(): void {
   renderProgress();
   renderExtractReport();
   renderVerifyReport();
+  renderPackResult();
+  renderPackModal();
   const busy = state.busy !== null;
   for (const button of elements.pickButtons) {
     button.disabled = busy;
   }
+  elements.packOpenBtn.disabled = busy;
 }
 
 function handleOperationEvent(event: OperationEvent): void {
   const expectedKind: OperationKind | null =
-    state.busy === "verifying" ? "verify" : state.busy === "extracting" ? "extract" : null;
+    state.busy === "verifying"
+      ? "verify"
+      : state.busy === "extracting"
+        ? "extract"
+        : state.busy === "packing"
+          ? "pack"
+          : null;
   if (!expectedKind || event.kind !== expectedKind) {
     return;
   }
@@ -1309,24 +1402,28 @@ async function pickArchive(): Promise<void> {
       render();
       return;
     }
-    state.selection = selection;
-    state.probe = null;
-    state.opened = null;
-    state.verify = null;
-    state.verifyError = null;
-    resetExtractState();
-    resetOperationState();
-    state.search = "";
-    elements.searchInput.value = "";
-    clearPassword();
-    state.busy = "probing";
-    render();
-    await probeSelectedArchive();
+    await loadSelectionIntoWorkspace(selection);
   } catch (raw) {
     state.busy = null;
     setError(normalizeError(raw));
     render();
   }
+}
+
+async function loadSelectionIntoWorkspace(selection: Selection): Promise<void> {
+  state.selection = selection;
+  state.probe = null;
+  state.opened = null;
+  state.verify = null;
+  state.verifyError = null;
+  resetExtractState();
+  resetOperationState();
+  state.search = "";
+  elements.searchInput.value = "";
+  clearPassword();
+  state.busy = "probing";
+  render();
+  await probeSelectedArchive();
 }
 
 async function probeSelectedArchive(): Promise<void> {
@@ -1570,6 +1667,395 @@ async function cancelCurrentOperation(): Promise<void> {
   }
 }
 
+// ── 新建压缩包（与 Pakt pack 对齐）────────────────────────────
+
+function clearPackPasswordInputs(): void {
+  elements.packPasswordInput.value = "";
+  elements.packPasswordConfirm.value = "";
+  elements.packShowPassword.checked = false;
+  elements.packPasswordInput.type = "password";
+  elements.packPasswordConfirm.type = "password";
+}
+
+function defaultPackFileName(): string {
+  const first = state.packSources[0];
+  if (!first) {
+    return "archive.pakt";
+  }
+  const name = first.displayName;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  return `${stem || "archive"}.pakt`;
+}
+
+function setPackModalError(message: string | null, focusEl?: HTMLElement): void {
+  state.packModalError = message;
+  renderPackModal();
+  focusEl?.focus();
+}
+
+function openPackModal(): void {
+  if (state.busy || state.packModalOpen) {
+    return;
+  }
+  state.packModalOpen = true;
+  state.packModalError = null;
+  clearPackPasswordInputs();
+  render();
+  elements.packAddFilesBtn.focus();
+}
+
+function closePackModal(): void {
+  if (!state.packModalOpen) {
+    return;
+  }
+  state.packModalOpen = false;
+  state.packModalError = null;
+  clearPackPasswordInputs();
+  render();
+  elements.packOpenBtn.focus();
+}
+
+async function addPackFiles(): Promise<void> {
+  if (state.busy) {
+    return;
+  }
+  setPackModalError(null);
+  try {
+    const added = await invoke<PackSource[]>("opakt_pick_pack_files");
+    if (added.length === 0) {
+      return;
+    }
+    const known = new Set(state.packSources.map((s) => s.sourceId));
+    for (const item of added) {
+      if (!known.has(item.sourceId)) {
+        known.add(item.sourceId);
+        state.packSources.push(item);
+      }
+    }
+    renderPackModal();
+  } catch (raw) {
+    setPackModalError(normalizeError(raw).message);
+  }
+}
+
+async function addPackFolder(): Promise<void> {
+  if (state.busy) {
+    return;
+  }
+  setPackModalError(null);
+  try {
+    const folder = await invoke<PackSource | null>("opakt_pick_pack_folder");
+    if (!folder) {
+      return;
+    }
+    if (!state.packSources.some((s) => s.sourceId === folder.sourceId)) {
+      state.packSources.push(folder);
+    }
+    renderPackModal();
+  } catch (raw) {
+    setPackModalError(normalizeError(raw).message);
+  }
+}
+
+function removePackSource(sourceId: string): void {
+  state.packSources = state.packSources.filter((s) => s.sourceId !== sourceId);
+  renderPackModal();
+  elements.packAddFilesBtn.focus();
+}
+
+async function pickPackOutput(): Promise<void> {
+  if (state.busy) {
+    return;
+  }
+  setPackModalError(null);
+  try {
+    const output = await invoke<PackOutput | null>("opakt_pick_pack_output", {
+      defaultName: defaultPackFileName(),
+    });
+    if (!output) {
+      return;
+    }
+    state.packOutput = output;
+    renderPackModal();
+  } catch (raw) {
+    // E.g. E_PATH when the picked file already exists: keep all form inputs intact.
+    setPackModalError(normalizeError(raw).message);
+  }
+}
+
+async function startPack(): Promise<void> {
+  if (state.busy) {
+    return;
+  }
+  const encrypt = state.packEncryptMode === "password";
+  const password = elements.packPasswordInput.value;
+  const confirm = elements.packPasswordConfirm.value;
+
+  if (state.packSources.length === 0) {
+    setPackModalError("请先添加至少一个要打包的文件或文件夹。", elements.packAddFilesBtn);
+    return;
+  }
+  if (!state.packOutput) {
+    setPackModalError("请先点击「选择保存位置…」选择压缩包的保存位置。", elements.packPickOutputBtn);
+    return;
+  }
+  if (encrypt && password.length === 0) {
+    setPackModalError("已选择口令加密，请填写口令（不能为空）。", elements.packPasswordInput);
+    return;
+  }
+  if (encrypt && password !== confirm) {
+    setPackModalError("两次输入的口令不一致，请核对后重试。", elements.packPasswordConfirm);
+    return;
+  }
+
+  const sourceIds = state.packSources.map((s) => s.sourceId);
+  const outputId = state.packOutput.outputId;
+  const options: PackOptionsPayload = {
+    codec: elements.packCodec.value,
+    compete: elements.packCompete.checked,
+    fec: elements.packFec.value,
+    dictAuto: elements.packDictAuto.checked,
+  };
+
+  state.packModalOpen = false;
+  state.packModalError = null;
+  clearPackPasswordInputs();
+  state.packResult = null;
+  state.packCancelled = false;
+  state.verify = null;
+  state.verifyError = null;
+  state.extract = null;
+  state.extractFailure = null;
+  setError(null);
+
+  await operationListenerReady;
+  if (!operationEventsAvailable) {
+    state.busy = null;
+    render();
+    setError({
+      code: "BRIDGE_UNAVAILABLE",
+      paktCode: null,
+      paktName: null,
+      message: "进度事件通道尚未就绪，请稍后再试。",
+    });
+    return;
+  }
+
+  state.busy = "packing";
+  state.operation = null;
+  state.cancelRequested = false;
+  render();
+
+  try {
+    const result = await invoke<PackArchive>("opakt_pack_archive", {
+      sourceIds,
+      outputId,
+      encrypt,
+      password: encrypt ? password : null,
+      options,
+    });
+    state.busy = null;
+    resetOperationState();
+    state.packResult = result;
+    state.packCancelled = false;
+    setError(null);
+    render();
+  } catch (raw) {
+    state.busy = null;
+    resetOperationState();
+    const failure = normalizeError(raw);
+    state.packResult = null;
+    if (failure.code === "CANCELLED") {
+      state.packCancelled = true;
+      setError(null);
+    } else {
+      state.packCancelled = false;
+      setError(failure);
+    }
+    render();
+  }
+}
+
+async function openPackResultInList(): Promise<void> {
+  const result = state.packResult;
+  if (!result || !result.selectionId || state.busy) {
+    return;
+  }
+  setError(null);
+  await loadSelectionIntoWorkspace({
+    selectionId: result.selectionId,
+    displayName: result.outputName,
+    sizeBytes: result.archiveBytes,
+  });
+}
+
+function packCodecLabelText(label: string): string {
+  switch (label) {
+    case "paktlz":
+      return "PaktLZ";
+    case "zstd":
+      return "Zstandard";
+    case "xz":
+      return "XZ";
+    case "store":
+      return "仅存储（不压缩）";
+    case "compete":
+      return "逐块自动竞争（compete）";
+    default:
+      return label;
+  }
+}
+
+function renderPackResult(): void {
+  const result = state.packResult;
+  if (result) {
+    elements.packResult.classList.remove("hidden");
+    elements.packBadge.textContent = "打包完成";
+    elements.packBadge.className = "status-tag ok";
+
+    let ratioText: string;
+    if (result.logicalInputBytes === 0) {
+      ratioText = "原始内容为空（仅空目录或空文件结构）";
+    } else {
+      const pct = (result.archiveBytes / result.logicalInputBytes) * 100;
+      if (result.archiveBytes < result.logicalInputBytes) {
+        ratioText = `缩小 ${(100 - pct).toFixed(1)}%（原大小的 ${pct.toFixed(1)}%）`;
+      } else if (result.archiveBytes === result.logicalInputBytes) {
+        ratioText = "与原大小相同";
+      } else {
+        ratioText = `体积略增 ${(pct - 100).toFixed(1)}%（容器封装开销）`;
+      }
+    }
+
+    const rows: Array<[string, string, string?]> = [
+      ["文件名称", result.outputName],
+      ["原始大小", formatBytes(result.logicalInputBytes)],
+      ["压缩包大小", formatBytes(result.archiveBytes)],
+      ["体积对比", ratioText],
+      ["成员与数据块", `${result.entryCount} 项成员 · ${result.dataBricks} 个数据块`],
+      ["加密方式", result.plaintext ? "不加密（明文）" : "口令加密"],
+      ["压缩方式", packCodecLabelText(result.codecLabel)],
+      ["纠错保护", result.fec ? "已开启（FEC 纠错）" : "未开启"],
+      ["Merkle 根", result.merkleRootHex, "hash"],
+    ];
+    const body = document.createDocumentFragment();
+    const grid = createElement("dl", "verify-grid");
+    for (const [key, value, className] of rows) {
+      grid.append(createElement("dt", undefined, key), createElement("dd", className, value));
+    }
+    body.append(grid);
+
+    if (result.dictionaryBytes > 0) {
+      body.append(createElement("p", "extract-message", `已训练并内嵌共享字典（${formatBytes(result.dictionaryBytes)}）。`));
+    } else if (result.dictAutoFallback) {
+      body.append(createElement("p", "extract-message", "共享字典未触发（未达到触发门槛或编码器不支持），已按普通模式打包。"));
+    }
+
+    body.append(
+      createElement(
+        "p",
+        "verify-note",
+        "压缩包已完整写入保存位置，原始文件未做任何改动；此压缩包未附带签名块。如需确认完整性，可在列表中打开后执行「整档校验」。",
+      ),
+    );
+
+    if (result.selectionId) {
+      const actionRow = createElement("div", "pack-report-actions");
+      const openBtn = createElement("button", "btn btn-small", "在列表中打开此压缩包");
+      openBtn.id = "open-pack-result-btn";
+      openBtn.type = "button";
+      openBtn.disabled = state.busy !== null;
+      openBtn.addEventListener("click", () => {
+        void openPackResultInList();
+      });
+      actionRow.append(openBtn);
+      body.append(actionRow);
+    }
+
+    elements.packBody.replaceChildren(body);
+    return;
+  }
+
+  if (state.packCancelled) {
+    elements.packResult.classList.remove("hidden");
+    elements.packBadge.textContent = "已取消";
+    elements.packBadge.className = "status-tag warn";
+    const body = document.createDocumentFragment();
+    body.append(
+      createElement(
+        "p",
+        "extract-message",
+        "打包已取消，没有生成压缩包文件，临时文件已自动清理。已添加的源列表仍保留，可再次点击顶栏「新建压缩包…」继续。",
+      ),
+    );
+    elements.packBody.replaceChildren(body);
+    return;
+  }
+
+  elements.packResult.classList.add("hidden");
+}
+
+function renderPackModal(): void {
+  elements.packModal.classList.toggle("hidden", !state.packModalOpen);
+  if (!state.packModalOpen) {
+    return;
+  }
+
+  const busy = state.busy !== null;
+  elements.packAddFilesBtn.disabled = busy;
+  elements.packAddFolderBtn.disabled = busy;
+  elements.packPickOutputBtn.disabled = busy;
+  elements.packStartBtn.disabled = busy;
+  elements.packCloseBtn.disabled = false;
+  elements.packCancelBtn.disabled = false;
+
+  // Sources list
+  const totalBytes = state.packSources.reduce((acc, s) => acc + s.sizeBytes, 0);
+  elements.packSourceSummary.textContent =
+    state.packSources.length === 0
+      ? "尚未添加"
+      : `${state.packSources.length} 项，约 ${formatBytes(totalBytes)}`;
+  if (state.packSources.length === 0) {
+    elements.packSourceList.replaceChildren(
+      createElement("div", "pack-source-empty", "尚未添加。可添加多个文件或文件夹一起打包。"),
+    );
+  } else {
+    const frag = document.createDocumentFragment();
+    for (const source of state.packSources) {
+      const row = createElement("div", "pack-source-item");
+      const kind = createElement("span", "pack-source-kind", source.kind === "directory" ? "目录" : "文件");
+      const name = createElement("span", "pack-source-name", source.displayName);
+      const size = createElement("span", "pack-source-size", formatBytes(source.sizeBytes));
+      const remove = createElement("button", "pack-source-remove", "移除");
+      remove.type = "button";
+      remove.disabled = busy;
+      remove.setAttribute("aria-label", `移除 ${source.displayName}`);
+      remove.addEventListener("click", () => removePackSource(source.sourceId));
+      row.append(kind, name, size, remove);
+      frag.append(row);
+    }
+    elements.packSourceList.replaceChildren(frag);
+  }
+
+  elements.packOutputLabel.textContent = state.packOutput
+    ? `${state.packOutput.folderName} / ${state.packOutput.displayName}`
+    : "尚未选择保存位置";
+
+  // Encryption mode (radio checked state synced from state; password input values are never touched here)
+  elements.packEncryptNone.checked = state.packEncryptMode === "plain";
+  elements.packEncryptPassword.checked = state.packEncryptMode === "password";
+  elements.packPasswordRow.classList.toggle("hidden", state.packEncryptMode !== "password");
+
+  if (state.packModalError) {
+    elements.packModalError.textContent = state.packModalError;
+    elements.packModalError.classList.remove("hidden");
+  } else {
+    elements.packModalError.textContent = "";
+    elements.packModalError.classList.add("hidden");
+  }
+}
+
 function selectAllFiles(): void {
   const opened = state.opened;
   if (!opened || state.busy) {
@@ -1681,6 +2167,64 @@ function attachEvents(): void {
   });
   elements.searchInput.addEventListener("input", () => {
     applySearch();
+  });
+  elements.packOpenBtn.addEventListener("click", () => {
+    openPackModal();
+  });
+  elements.packCloseBtn.addEventListener("click", () => {
+    closePackModal();
+  });
+  elements.packCancelBtn.addEventListener("click", () => {
+    closePackModal();
+  });
+  elements.packAddFilesBtn.addEventListener("click", () => {
+    void addPackFiles();
+  });
+  elements.packAddFolderBtn.addEventListener("click", () => {
+    void addPackFolder();
+  });
+  elements.packPickOutputBtn.addEventListener("click", () => {
+    void pickPackOutput();
+  });
+  elements.packStartBtn.addEventListener("click", () => {
+    void startPack();
+  });
+  elements.packModal.addEventListener("click", (event) => {
+    if (event.target === elements.packModal) {
+      closePackModal();
+    }
+  });
+  elements.packEncryptNone.addEventListener("change", () => {
+    if (elements.packEncryptNone.checked) {
+      state.packEncryptMode = "plain";
+      renderPackModal();
+    }
+  });
+  elements.packEncryptPassword.addEventListener("change", () => {
+    if (elements.packEncryptPassword.checked) {
+      state.packEncryptMode = "password";
+      renderPackModal();
+      elements.packPasswordInput.focus();
+    }
+  });
+  elements.packShowPassword.addEventListener("change", () => {
+    const show = elements.packShowPassword.checked;
+    elements.packPasswordInput.type = show ? "text" : "password";
+    elements.packPasswordConfirm.type = show ? "text" : "password";
+  });
+  for (const input of [elements.packPasswordInput, elements.packPasswordConfirm]) {
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void startPack();
+      }
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.packModalOpen) {
+      event.preventDefault();
+      closePackModal();
+    }
   });
 }
 

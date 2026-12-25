@@ -92,7 +92,7 @@ async function cleanReload() {
     return true;
   })()`);
   await send("Page.reload", { ignoreCache: true });
-  await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0b-v1")`, "app ready after reload");
+  await waitFor(`document.readyState === "complete" && document.getElementById("api-version")?.textContent?.includes("p0c-v1")`, "app ready after reload");
   await sleep(250);
 }
 
@@ -142,6 +142,13 @@ const MOCK_SOURCE = `(() => {
     if (cmd === "opakt_pick_destination") return respond(true, { destinationId: "dest-adapt-000001", displayName: "移动端验收目录" });
     if (cmd === "opakt_extract_archive") return new Promise((resolve) => { m.pendingExtract = (ok, val) => resolve(respond(ok, val)); });
     if (cmd === "opakt_cancel_operation") return respond(true, true);
+    if (cmd === "opakt_pick_pack_files") return respond(true, [
+      { sourceId: "src-m1", displayName: "design-specification-2026-final-draft.md", kind: "file", sizeBytes: 48210 },
+      { sourceId: "src-m2", displayName: "pakt-engine", kind: "directory", sizeBytes: 328400 }
+    ]);
+    if (cmd === "opakt_pick_pack_folder") return respond(true, null);
+    if (cmd === "opakt_pick_pack_output") return respond(true, { outputId: "out-m1", displayName: "资料归档备份.pakt", folderName: "下载" });
+    if (cmd === "opakt_pack_archive") return new Promise((resolve) => { m.pendingPack = (ok, val) => resolve(respond(ok, val)); });
     if (cmd === "opakt_set_theme") return respond(true, null);
     return respond(true, null);
   };
@@ -264,6 +271,61 @@ if (mode === "responsive") {
   await evaluate(`document.querySelector(".workspace").scrollTop = 0; true`);
   await shot("ui-m01-mobile-390-list");
 
+  // 1b) Mobile 390 pack modal: responsive grid, 16px inputs, no horizontal overflow, pack progress & report
+  await evaluate(`document.getElementById("pack-open-btn").click(); true`);
+  await waitFor(`document.getElementById("pack-modal")?.classList.contains("hidden") === false`, "mobile pack modal open");
+  await evaluate(`document.getElementById("pack-add-files-btn").click(); true`);
+  await waitFor(`document.querySelectorAll("#pack-source-list .pack-source-item").length === 2`, "mobile sources added");
+  await evaluate(`document.getElementById("pack-pick-output-btn").click(); true`);
+  await waitFor(`document.getElementById("pack-output-label").textContent.includes("资料归档备份.pakt")`, "mobile output chosen");
+  await evaluate(`document.getElementById("pack-encrypt-password").click(); true`);
+  const packModal390 = await evaluate(`(() => {
+    const r = document.querySelector(".modal-card").getBoundingClientRect();
+    return {
+      left: r.left, right: r.right, top: r.top, bottom: r.bottom, vh: window.innerHeight, iw: window.innerWidth,
+      docScrollWidth: document.documentElement.scrollWidth,
+      inputFont: parseFloat(getComputedStyle(document.getElementById("pack-password-input")).fontSize),
+      passwordRowVisible: !document.getElementById("pack-password-row").classList.contains("hidden"),
+    };
+  })()`);
+  check("m390.packModalFitsViewport", packModal390.left >= 0 && packModal390.right <= packModal390.iw + 1 && packModal390.top >= 0 && packModal390.bottom <= packModal390.vh + 1, packModal390);
+  check("m390.packModalNoPageOverflow", packModal390.docScrollWidth <= packModal390.iw, packModal390);
+  check("m390.packInputFont16", packModal390.inputFont >= 16 && packModal390.passwordRowVisible, packModal390);
+  const packFooterSticky = await evaluate(`(() => {
+    const card = document.querySelector(".modal-card");
+    const btn = document.getElementById("pack-start-btn");
+    const atTop = () => { const r = btn.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; };
+    card.scrollTop = 0;
+    const okTop = atTop();
+    card.scrollTop = Math.floor(card.scrollHeight / 2);
+    const okMid = atTop();
+    return { okTop, okMid, pos: getComputedStyle(document.querySelector(".modal-actions")).position };
+  })()`);
+  check("m390.packModalFooterStickyInViewport", packFooterSticky.pos === "sticky" && packFooterSticky.okTop && packFooterSticky.okMid, packFooterSticky);
+  await evaluate(`document.querySelector(".modal-card").scrollTop = 0; true`);
+  await shot("ui-m08-mobile-390-pack-modal");
+
+  await evaluate(`(() => {
+    document.getElementById("pack-password-input").value = "mobile-pass";
+    document.getElementById("pack-password-confirm").value = "mobile-pass";
+    document.getElementById("pack-start-btn").click();
+    return true;
+  })()`);
+  await waitFor(`Boolean(window.__adaptMock.pendingPack)`, "mobile pack pending");
+  await evaluate(`window.__adaptMock.emit({ operationId: "op-pack-m390", kind: "pack", phase: null, completedBricks: 0, totalBricks: null, processedBytes: 0, totalBytes: null })`);
+  await evaluate(`window.__adaptMock.emit({ operationId: "op-pack-m390", kind: "pack", phase: "pack", completedBricks: 1, totalBricks: null, processedBytes: 188314, totalBytes: 376610 })`);
+  await waitFor(`document.getElementById("progress-detail")?.textContent.includes("183") || document.getElementById("progress-detail")?.textContent.includes("184")`, "mobile pack progress text");
+  const packCancelRect = await evaluate(`(() => { const r = document.getElementById("cancel-operation-btn").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, vh: window.innerHeight, pos: getComputedStyle(document.getElementById("progress-panel")).position }; })()`);
+  check("m390.packCancelVisibleInViewport", packCancelRect.pos === "fixed" && packCancelRect.top >= 0 && packCancelRect.bottom <= packCancelRect.vh, packCancelRect);
+  await evaluate(`window.__adaptMock.pendingPack(true, {
+    operationId: "op-pack-m390", selectionId: "sel-packed-m390", outputName: "资料归档备份.pakt",
+    archiveBytes: 120000, logicalInputBytes: 376610, entryCount: 2, dataBricks: 3, totalBricks: 3,
+    plaintext: false, fec: false, codecLabel: "paktlz", dictionaryBytes: 0, dictAutoFallback: null, merkleRootHex: "aa11bb22"
+  }); true`);
+  await waitFor(`document.getElementById("pack-badge")?.textContent === "打包完成"`, "mobile pack success report");
+  const m390PackReport = await evaluate(`({ doc: document.documentElement.scrollWidth, iw: window.innerWidth, badge: document.getElementById("pack-badge").textContent, body: document.getElementById("pack-body").textContent })`);
+  check("m390.packReportNoOverflow", m390PackReport.doc <= m390PackReport.iw && m390PackReport.body.includes("口令加密"), m390PackReport);
+
   // 2) Mobile 360x800 narrow
   await setViewport(360, 800, true, 2);
   await cleanReload();
@@ -358,6 +420,19 @@ if (mode === "responsive") {
   await evaluate(`window.__adaptMock.pendingExtract(false, { error: { code: "CANCELLED", paktCode: null, paktName: null, message: "操作已取消。" }, report: { extracted: [{ path: "src", kind: "directory", bytes: 0 }, { path: "src/crypto/aead_stream.rs", kind: "file", bytes: 18432 }], warnings: [] } }); true`);
   await waitFor(`document.getElementById("extract-badge")?.textContent === "已取消（保留部分结果）"`, "lite cancelled report");
   check("lite.cancelFlowWorksInSoftwareRender", (await evaluate(`document.getElementById("error-banner").classList.contains("hidden")`)) === true, "error banner should stay hidden on cancel");
+
+  // Software-rendered lite pack modal: opaque surface, no animation, no overflow
+  await evaluate(`document.getElementById("pack-open-btn").click(); document.getElementById("pack-add-files-btn").click(); true`);
+  await waitFor(`document.querySelectorAll("#pack-source-list .pack-source-item").length === 2`, "lite pack sources");
+  const liteModal = await evaluate(`(() => {
+    const card = document.querySelector(".modal-card");
+    const cs = getComputedStyle(card);
+    const r = card.getBoundingClientRect();
+    return { bg: cs.backgroundColor, anim: cs.animationName, shadow: cs.boxShadow, left: r.left, right: r.right, iw: window.innerWidth, doc: document.documentElement.scrollWidth };
+  })()`);
+  check("lite.packModalOpaqueAndStill", liteModal.bg === "rgb(248, 246, 241)" && (liteModal.anim === "none" || liteModal.anim === "all") && (liteModal.shadow === "none" || liteModal.shadow === ""), liteModal);
+  check("lite.packModalNoOverflow", liteModal.left >= 0 && liteModal.right <= liteModal.iw + 1 && liteModal.doc <= liteModal.iw, liteModal);
+  await shot("ui-m09-lite-pack-modal");
 } else {
   throw new Error(`unknown mode ${mode}`);
 }

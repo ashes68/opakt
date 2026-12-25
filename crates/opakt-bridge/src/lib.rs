@@ -6,22 +6,23 @@
 //! key, or archive plaintext. Password copies are zeroized when a call returns.
 
 use opakt_pakt::{
-    extract_archive_with_control, name_policy_label, open_archive, probe_archive,
-    verify_archive_with_control, ArchiveHeader, CancelToken, Credential, ExtractWarningKindInfo,
-    ExtractedKindInfo, OpenedArchive, PaktExtractFailure, PaktExtractReport, PaktFailure,
-    PaktFailureKind, PaktPhase, PaktProgress, VerifiedArchive,
+    extract_archive_with_control, name_policy_label, open_archive, pack_archive_with_control,
+    probe_archive, verify_archive_with_control, ArchiveHeader, CancelToken, Credential,
+    ExtractWarningKindInfo, ExtractedKindInfo, OpenedArchive, PackCodec, PackConfig,
+    PaktExtractFailure, PaktExtractReport, PaktFailure, PaktFailureKind, PaktPhase, PaktProgress,
+    VerifiedArchive,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
-pub const BRIDGE_API_VERSION: &str = "p0b-v1";
+pub const BRIDGE_API_VERSION: &str = "p0c-v1";
 pub const PRODUCT_NAME: &str = "Opakt";
-pub const PHASE_NAME: &str = "P0-B";
+pub const PHASE_NAME: &str = "P0-C";
 pub const OPERATION_EVENT_NAME: &str = "opakt-operation";
 
 // ---------------------------------------------------------------------------
@@ -231,6 +232,81 @@ impl ExtractFailureDto {
     }
 }
 
+/// Options for creating a new archive, aligned with Pakt CLI `pack`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackOptionsDto {
+    /// `"auto"` (CLI default rule) or `"store"`, `"paktlz"`, `"zstd"`, `"xz"`.
+    #[serde(default = "default_pack_codec")]
+    pub codec: String,
+    #[serde(default)]
+    pub compete: bool,
+    /// `"off"`, `"16,2"` (standard) or `"4,2"` (compact).
+    #[serde(default = "default_pack_fec")]
+    pub fec: String,
+    #[serde(default)]
+    pub dict_auto: bool,
+}
+
+fn default_pack_codec() -> String {
+    "auto".to_string()
+}
+
+fn default_pack_fec() -> String {
+    "off".to_string()
+}
+
+impl Default for PackOptionsDto {
+    fn default() -> Self {
+        Self {
+            codec: default_pack_codec(),
+            compete: false,
+            fec: default_pack_fec(),
+            dict_auto: false,
+        }
+    }
+}
+
+/// Opaque handle for a file or folder selected as a pack source.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackSourceDto {
+    pub source_id: String,
+    pub display_name: String,
+    pub kind: String,
+    pub size_bytes: u64,
+}
+
+/// Opaque handle for a chosen output `.pakt` path (never exposes full host path).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackOutputDto {
+    pub output_id: String,
+    pub display_name: String,
+    pub folder_name: String,
+}
+
+/// Summary of a newly created archive. `selection_id` lets the UI open the
+/// freshly created archive with the existing open flow without a second picker.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackArchiveDto {
+    pub operation_id: String,
+    pub selection_id: Option<String>,
+    pub output_name: String,
+    pub archive_bytes: u64,
+    pub logical_input_bytes: u64,
+    pub entry_count: usize,
+    pub data_bricks: u64,
+    pub total_bricks: u64,
+    pub plaintext: bool,
+    pub fec: bool,
+    pub codec_label: String,
+    pub dictionary_bytes: usize,
+    pub dict_auto_fallback: Option<String>,
+    pub merkle_root_hex: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeError {
@@ -313,6 +389,45 @@ impl BridgeError {
             message: "操作已取消。".to_string(),
         }
     }
+
+    pub fn invalid_pack_request(message: &str) -> Self {
+        Self {
+            code: "INVALID_REQUEST".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: message.to_string(),
+        }
+    }
+
+    pub fn pack_exists_error() -> Self {
+        Self {
+            code: "PAKT_ERROR".to_string(),
+            pakt_code: Some(opakt_pakt::e_path_pakt_code()),
+            pakt_name: Some("E_PATH".to_string()),
+            message: "目标文件已存在，不会覆盖已有文件。请换一个新的文件名，或先自行移走原文件。"
+                .to_string(),
+        }
+    }
+
+    pub fn invalid_pack_source() -> Self {
+        Self {
+            code: "INVALID_SELECTION".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message:
+                "所选项目不是可读取的文件或文件夹（不支持符号链接与非 UTF-8 文件名），请重新选择。"
+                    .to_string(),
+        }
+    }
+
+    pub fn invalid_pack_output() -> Self {
+        Self {
+            code: "INVALID_OUTPUT".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "保存位置已失效或目录不可写，请重新选择输出位置。".to_string(),
+        }
+    }
 }
 
 impl fmt::Display for BridgeError {
@@ -362,12 +477,35 @@ struct Destination {
     path: PathBuf,
 }
 
+#[derive(Clone)]
+struct PackSource {
+    path: PathBuf,
+    display_name: String,
+    kind: u8,
+    size_bytes: u64,
+}
+
+impl PackSource {
+    fn to_dto(&self, source_id: &str) -> PackSourceDto {
+        PackSourceDto {
+            source_id: source_id.to_string(),
+            display_name: self.display_name.clone(),
+            kind: if self.kind == 2 { "directory" } else { "file" }.to_string(),
+            size_bytes: self.size_bytes,
+        }
+    }
+}
+
 struct ServiceState {
     selections: HashMap<String, Selection>,
     destinations: HashMap<String, Destination>,
+    pack_sources: HashMap<String, PackSource>,
+    pack_outputs: HashMap<String, PathBuf>,
     operations: HashMap<String, CancelToken>,
     next_selection: u64,
     next_destination: u64,
+    next_pack_source: u64,
+    next_pack_output: u64,
     next_operation: u64,
     salt: u64,
 }
@@ -407,9 +545,13 @@ impl OpaktService {
             state: Mutex::new(ServiceState {
                 selections: HashMap::new(),
                 destinations: HashMap::new(),
+                pack_sources: HashMap::new(),
+                pack_outputs: HashMap::new(),
                 operations: HashMap::new(),
                 next_selection: 0,
                 next_destination: 0,
+                next_pack_source: 0,
+                next_pack_output: 0,
                 next_operation: 0,
                 salt,
             }),
@@ -426,16 +568,16 @@ impl OpaktService {
                 id: "pakt".to_string(),
                 label: opakt_pakt::FORMAT_LABEL.to_string(),
                 read: true,
-                write: false,
+                write: true,
                 list: true,
                 verify: true,
                 extract_member: true,
-                notes: "pakt-engine 0.0.0-preview.2 读侧 + 提取；支持明文与口令凭据；校验/提取带进度与协作取消"
+                notes: "pakt-engine 0.0.0-preview.2；支持明文与口令加密；校验、提取与新建压缩包均带进度和取消"
                     .to_string(),
             }],
             credentials: vec!["plaintext".to_string(), "password".to_string()],
             notes: vec![
-                "不写入归档；支持整档校验与全部/所选普通文件提取".to_string(),
+                "支持新建 .pakt 压缩包（新建独立文件，不修改也不覆盖已有文件）".to_string(),
                 "提取不覆盖目标已有成员；取消时已提交成员保留，未完成单文件不落盘".to_string(),
                 "签名指纹不等于发布者身份可信".to_string(),
             ],
@@ -684,12 +826,335 @@ impl OpaktService {
             .get(selection_id)
             .map(|selection| selection.path.clone())
             .ok_or_else(BridgeError::selection_not_found)?;
-        state.next_operation = state
-            .next_operation
+        let operation_id = allocate_op_id_in_state(&mut state)?;
+        Ok((path, operation_id))
+    }
+
+    /// Register a file or folder as a pack source (idempotent per exact path).
+    pub fn register_pack_source(&self, path: PathBuf) -> Result<PackSourceDto, BridgeError> {
+        {
+            let state = self.state.lock().map_err(|_| BridgeError::internal())?;
+            for (id, source) in &state.pack_sources {
+                if source.path == path {
+                    return Ok(source.to_dto(id));
+                }
+            }
+        }
+
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| BridgeError::io_error())?;
+        if metadata.file_type().is_symlink() || !(metadata.is_file() || metadata.is_dir()) {
+            return Err(BridgeError::invalid_pack_source());
+        }
+        let display_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(BridgeError::invalid_pack_source)?;
+        let kind: u8 = if metadata.is_dir() { 2 } else { 1 };
+        let size_bytes = if metadata.is_file() {
+            metadata.len()
+        } else {
+            estimate_tree_bytes(&path)
+        };
+
+        let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        // Re-check inside the write lock in case two calls raced.
+        for (id, source) in &state.pack_sources {
+            if source.path == path {
+                return Ok(source.to_dto(id));
+            }
+        }
+        state.next_pack_source = state
+            .next_pack_source
             .checked_add(1)
             .ok_or_else(BridgeError::internal)?;
-        let operation_id = format!("op-{:06}", state.next_operation);
-        Ok((path, operation_id))
+        let source_id = format!("psrc-{:08x}-{:06}", state.salt, state.next_pack_source);
+        let source = PackSource {
+            path,
+            display_name,
+            kind,
+            size_bytes,
+        };
+        let dto = source.to_dto(&source_id);
+        state.pack_sources.insert(source_id, source);
+        Ok(dto)
+    }
+
+    /// Register an output `.pakt` path. Appends `.pakt` if missing and refuses
+    /// any path that already exists (never deletes or touches it).
+    pub fn register_pack_output(&self, mut path: PathBuf) -> Result<PackOutputDto, BridgeError> {
+        let has_pakt_ext = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("pakt"))
+            .unwrap_or(false);
+        if !has_pakt_ext {
+            path.set_extension("pakt");
+        }
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(BridgeError::invalid_pack_output)?;
+        let parent_meta =
+            std::fs::metadata(parent).map_err(|_| BridgeError::invalid_pack_output())?;
+        if !parent_meta.is_dir() {
+            return Err(BridgeError::invalid_pack_output());
+        }
+        if path.exists() {
+            return Err(BridgeError::pack_exists_error());
+        }
+
+        let display_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(BridgeError::invalid_pack_output)?;
+        let folder_name = parent
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| parent.to_string_lossy().into_owned());
+
+        let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        state.next_pack_output = state
+            .next_pack_output
+            .checked_add(1)
+            .ok_or_else(BridgeError::internal)?;
+        let output_id = format!("pout-{:08x}-{:06}", state.salt, state.next_pack_output);
+        state.pack_outputs.insert(output_id.clone(), path);
+        Ok(PackOutputDto {
+            output_id,
+            display_name,
+            folder_name,
+        })
+    }
+
+    /// Create a new `.pakt` archive with progress events and cancellation.
+    /// On failure or cancellation no partial archive is published.
+    pub fn pack_archive_controlled<F>(
+        &self,
+        source_ids: &[String],
+        output_id: &str,
+        encrypt: bool,
+        password: Option<String>,
+        options: &PackOptionsDto,
+        observer: F,
+    ) -> Result<PackArchiveDto, BridgeError>
+    where
+        F: Fn(OperationEventDto) + Send + Sync,
+    {
+        if source_ids.is_empty() || source_ids.len() > 10_000 {
+            return Err(BridgeError::invalid_pack_request(
+                "请至少添加一个要打包的文件或文件夹。",
+            ));
+        }
+        if output_id.is_empty() || output_id.len() > 128 {
+            return Err(BridgeError::invalid_pack_output());
+        }
+
+        let pack_codec = if options.codec == "auto" {
+            None
+        } else {
+            Some(PackCodec::from_label(&options.codec).ok_or_else(|| {
+                BridgeError::invalid_pack_request("不支持的压缩编码方式，请重新选择。")
+            })?)
+        };
+        let fec = match options.fec.as_str() {
+            "off" => None,
+            "16,2" => Some((16u16, 2u16)),
+            "4,2" => Some((4u16, 2u16)),
+            _ => {
+                return Err(BridgeError::invalid_pack_request(
+                    "不支持的纠错保护（FEC）参数，请重新选择。",
+                ));
+            }
+        };
+        let config = PackConfig {
+            codec: pack_codec,
+            compete: options.compete,
+            fec,
+            dict_auto: options.dict_auto,
+        };
+        config
+            .validate()
+            .map_err(|_| BridgeError::invalid_pack_request("纠错保护（FEC）参数超出允许范围。"))?;
+
+        if encrypt && password.as_deref().unwrap_or("").is_empty() {
+            return Err(BridgeError::invalid_pack_request(
+                "已选择口令加密，请填写非空口令；如不需要加密请选择「不加密」。",
+            ));
+        }
+
+        let (input_paths, out_path, operation_id) = {
+            let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+            let mut sources: Vec<PackSource> = Vec::with_capacity(source_ids.len());
+            let mut seen_names: HashSet<String> = HashSet::new();
+            for sid in source_ids {
+                if sid.is_empty() || sid.len() > 128 {
+                    return Err(BridgeError::invalid_pack_request("源文件标识无效。"));
+                }
+                let source = state.pack_sources.get(sid).cloned().ok_or_else(|| {
+                    BridgeError::invalid_pack_request("某项源文件选择已失效，请移除后重新添加。")
+                })?;
+                if !seen_names.insert(source.display_name.clone()) {
+                    return Err(BridgeError::invalid_pack_request(&format!(
+                        "待打包列表中有重名项「{}」，同一层级下不能有同名文件/文件夹，请移除其中一个。",
+                        source.display_name
+                    )));
+                }
+                sources.push(source);
+            }
+            let out_path = state
+                .pack_outputs
+                .get(output_id)
+                .cloned()
+                .ok_or_else(BridgeError::invalid_pack_output)?;
+            if out_path.exists() {
+                return Err(BridgeError::pack_exists_error());
+            }
+            let operation_id = allocate_op_id_in_state(&mut state)?;
+            let paths = sources.into_iter().map(|s| s.path).collect::<Vec<_>>();
+            (paths, out_path, operation_id)
+        };
+
+        let token = self.register_operation(&operation_id)?;
+        let _guard = ActiveOperationGuard {
+            state: &self.state,
+            operation_id: operation_id.clone(),
+        };
+        observer(OperationEventDto::started(operation_id.clone(), "pack"));
+
+        let password = password.map(Zeroizing::new);
+        let credential = if encrypt {
+            Credential::Password(password.as_deref().map(|s| s.as_str()).unwrap_or(""))
+        } else {
+            Credential::Plaintext
+        };
+        let out_display_name = out_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("archive.pakt")
+            .to_string();
+
+        match pack_archive_with_control(
+            &out_path,
+            &input_paths,
+            credential,
+            &config,
+            &token,
+            |progress| {
+                observer(OperationEventDto::progress(&operation_id, "pack", progress));
+            },
+        ) {
+            Ok(summary) => {
+                let selection_id = self
+                    .register_selection(out_path.clone())
+                    .ok()
+                    .map(|s| s.selection_id);
+                Ok(PackArchiveDto {
+                    operation_id,
+                    selection_id,
+                    output_name: out_display_name,
+                    archive_bytes: summary.archive_len,
+                    logical_input_bytes: summary.logical_input_bytes,
+                    entry_count: summary.entry_count,
+                    data_bricks: summary.data_bricks,
+                    total_bricks: summary.total_bricks,
+                    plaintext: summary.plaintext,
+                    fec: summary.fec,
+                    codec_label: summary.codec_label,
+                    dictionary_bytes: summary.dictionary_bytes,
+                    dict_auto_fallback: summary.dict_auto_fallback.map(str::to_owned),
+                    merkle_root_hex: hex(&summary.merkle_root),
+                })
+            }
+            Err(failure) => Err(map_pack_failure(failure)),
+        }
+    }
+}
+
+fn allocate_op_id_in_state(state: &mut ServiceState) -> Result<String, BridgeError> {
+    state.next_operation = state
+        .next_operation
+        .checked_add(1)
+        .ok_or_else(BridgeError::internal)?;
+    Ok(format!("op-{:06}", state.next_operation))
+}
+
+fn estimate_tree_bytes(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > 50_000 {
+                return total;
+            }
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            } else if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    total
+}
+
+fn map_pack_failure(error: PaktFailure) -> BridgeError {
+    let kind = error.kind();
+    let pakt_name = error.pakt_name();
+    match kind {
+        PaktFailureKind::Cancelled => BridgeError {
+            code: "CANCELLED".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "打包已取消，未生成压缩包文件，临时文件已清理。".to_string(),
+        },
+        PaktFailureKind::Argument => BridgeError::invalid_pack_request(
+            "打包参数无效：请检查源文件列表和纠错保护（FEC）参数设置。",
+        ),
+        PaktFailureKind::InvalidInput => BridgeError {
+            code: "INVALID_SELECTION".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "源文件已不存在或不可读取，请检查待打包列表后重试。".to_string(),
+        },
+        PaktFailureKind::Io => BridgeError {
+            code: "IO_ERROR".to_string(),
+            pakt_code: None,
+            pakt_name: None,
+            message: "读写源文件或写入目标位置失败，请检查文件是否被占用、目录权限与磁盘剩余空间。"
+                .to_string(),
+        },
+        PaktFailureKind::Protocol => match pakt_name {
+            Some("E_PATH") => BridgeError {
+                code: "PAKT_ERROR".to_string(),
+                pakt_code: Some(opakt_pakt::e_path_pakt_code()),
+                pakt_name: Some("E_PATH".to_string()),
+                message: "目标文件已存在，或源路径含符号链接、非法字符、重名碰撞。不会覆盖已有文件，请检查后重试（E_PATH）。".to_string(),
+            },
+            Some("E_ARG") => BridgeError {
+                code: "PAKT_ERROR".to_string(),
+                pakt_code: Some(opakt_pakt::e_arg_pakt_code()),
+                pakt_name: Some("E_ARG".to_string()),
+                message: "Pakt 参数检查未通过：若启用了纠错保护（FEC），数据块可能不足以凑满一个完整条带，请换较小的 FEC 参数、关闭 FEC 或增加文件量（E_ARG）。".to_string(),
+            },
+            _ => error.into(),
+        },
     }
 }
 
