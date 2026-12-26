@@ -1,0 +1,136 @@
+{
+  "name": "Opakt",
+  "version": "2.0",
+  "concept": {
+    "zh": "解压 / 解",
+    "en": "OPENED — SHEET EMERGING",
+    "type": "downstream desktop archive app",
+    "upstream": "Pakt",
+    "note": "与 Pakt 共用同一只文件夹和同一组拉链拉头；Opakt 多出一页正在抽出的纸，代表解压。"
+  },
+  "appIcon": {
+    "viewBox": [
+      0,
+      0,
+      256,
+      256
+    ],
+    "nudgeY": -2,
+    "tile": {
+      "x": 12,
+      "y": 12,
+      "width": 232,
+      "height": 232,
+      "cornerRadius": 54,
+      "fill": "#24221e",
+      "darkSurfaceEdge": "#4a463d",
+      "darkSurfaceEdgeWidth": 2.5
+    },
+    "folder": {
+      "path": "M 40 192 L 40 68 Q 40 48 60 48 L 100 48 Q 114 48 122 60 L 130 72 L 196 72 Q 216 72 216 92 L 216 192 Q 216 212 196 212 L 60 212 Q 40 212 40 192 Z",
+      "fill": "#f8f6f1",
+      "cornerRadius": 20
+    },
+    "zipper": {
+      "teeth": 8,
+      "toothWidth": 8,
+      "toothHeight": 20,
+      "step": 13,
+      "x0": 62,
+      "centerY": 146,
+      "fill": "#24221e"
+    },
+    "pull": {
+      "center": [
+        186,
+        146
+      ],
+      "slider": [
+        44,
+        30
+      ],
+      "sliderRadius": 10,
+      "sliderFill": "#4f8d78",
+      "tab": [
+        22,
+        44
+      ],
+      "tabRadius": 11,
+      "tabFill": "#7eb8a3",
+      "holeRadius": 5,
+      "holeFill": "#24221e"
+    },
+    "sheet": {
+      "x": 142,
+      "y": 22,
+      "width": 78,
+      "height": 104,
+      "cornerRadius": 9,
+      "rotationDeg": 8,
+      "fill": "#f8f6f1",
+      "stroke": "#24221e",
+      "strokeWidth": 10,
+      "lineColor": "#2c5e50",
+      "lines": [
+        [
+          0.26,
+          0.58
+        ],
+        [
+          0.42,
+          0.4
+        ]
+      ],
+      "lineHeight": 6.5
+    }
+  },
+  "compactMark": {
+    "viewBox": [
+      0,
+      0,
+      32,
+      32
+    ],
+    "note": "32 网格手调：文件夹 / 抽出纸页 / 5 齿 / 加粗拉头；与 app icon 同轮廓"
+  },
+  "colors": {
+    "light": {
+      "surface": "#ebe8e1",
+      "panel": "#f8f6f1",
+      "ink": "#24221e",
+      "inkSoft": "#46423a",
+      "muted": "#7a7468",
+      "accent": "#2c5e50",
+      "accentStrong": "#20483d",
+      "accentBright": "#4f8d78",
+      "accentHigh": "#7eb8a3"
+    },
+    "dark": {
+      "surface": "#131514",
+      "panel": "#1c1f1d",
+      "ink": "#ece8de",
+      "inkSoft": "#c8c3b7",
+      "muted": "#948e82",
+      "accent": "#7eb8a3",
+      "accentStrong": "#6aa892",
+      "accentBright": "#a5d8c4"
+    }
+  },
+  "rules": {
+    "minAppIconPx": 16,
+    "compactMarkPx": "<= 32",
+    "darkSurfaceEdge": "#4a463d",
+    "forbidden": [
+      "red seal / 暖红封签",
+      "gradient",
+      "glow",
+      "shadow",
+      "removing the emerging sheet on app icon"
+    ]
+  },
+  "typography": {
+    "wordmark": "Noto Sans SC SemiBold 600 (outlined)",
+    "annotation": "Consolas",
+    "artGlyph": "FangSong"
+  }
+}
