@@ -254,12 +254,12 @@ const state: {
   packEncryptMode: "plain",
 };
 
-function byId<T extends HTMLElement>(id: string): T {
+function byId<T extends Element>(id: string): T {
   const element = document.getElementById(id);
   if (!element) {
     throw new Error(`missing element #${id}`);
   }
-  return element as T;
+  return element as unknown as T;
 }
 
 const elements = {
@@ -305,9 +305,16 @@ const elements = {
   operationId: byId<HTMLSpanElement>("operation-id"),
   progressPanel: byId<HTMLDivElement>("progress-panel"),
   progressTitle: byId<HTMLElement>("progress-title"),
+  progressPercent: byId<HTMLSpanElement>("progress-percent"),
   progressDetail: byId<HTMLSpanElement>("progress-detail"),
+  progressStats: byId<HTMLDivElement>("progress-stats"),
+  progressRate: byId<HTMLElement>("progress-rate"),
+  progressElapsed: byId<HTMLElement>("progress-elapsed"),
+  progressEta: byId<HTMLElement>("progress-eta"),
   progressTrack: byId<HTMLDivElement>("progress-track"),
-  progressFill: byId<HTMLDivElement>("progress-fill"),
+  progressArea: byId<SVGPathElement>("progress-area"),
+  progressLine: byId<SVGPathElement>("progress-line"),
+  progressEdge: byId<HTMLSpanElement>("progress-edge"),
   progressNote: byId<HTMLParagraphElement>("progress-note"),
   cancelOperationBtn: byId<HTMLButtonElement>("cancel-operation-btn"),
   extractResult: byId<HTMLDivElement>("extract-result"),
@@ -467,6 +474,31 @@ function formatBytes(bytes: number): string {
     unitIndex += 1;
   }
   return `${value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2)} ${units[unitIndex]}`;
+}
+
+function formatDuration(totalSeconds: number, roundUp = false): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) {
+    return "—";
+  }
+  const seconds = roundUp ? Math.ceil(totalSeconds) : Math.floor(totalSeconds);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+  }
+  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
+function formatProgressRate(ratePerSecond: number, unit: "bytes" | "bricks"): string {
+  if (!Number.isFinite(ratePerSecond) || ratePerSecond <= 0) {
+    return "—";
+  }
+  if (unit === "bricks") {
+    const digits = ratePerSecond >= 10 ? 1 : 2;
+    return `${ratePerSecond.toFixed(digits)} 砖/s`;
+  }
+  return `${formatBytes(Math.round(ratePerSecond))}/s`;
 }
 
 function formatMtime(unixMs: number | null): string {
@@ -1065,13 +1097,201 @@ function renderTable(): void {
   elements.operationId.textContent = `operation ${opened.operationId}`;
 }
 
+type ProgressPlotPoint = {
+  percent: number;
+  top: number;
+};
+
+type ProgressPlotState = {
+  operationId: string | null;
+  phase: string | null;
+  percent: number;
+  units: number;
+  sampledAt: number;
+  speed: number;
+  peak: number;
+  points: ProgressPlotPoint[];
+};
+
+const PROGRESS_PLOT_MAX_POINTS = 96;
+let progressTrackWidth = 0;
+let progressTrackHeight = 38;
+let progressTrackObserved = false;
+let progressSessionStartedAt = 0;
+let progressSessionOperationId: string | null = null;
+const progressPlot: ProgressPlotState = {
+  operationId: null,
+  phase: null,
+  percent: 0,
+  units: 0,
+  sampledAt: 0,
+  speed: 0,
+  peak: 0,
+  points: [],
+};
+
+function resetProgressPlot(operationId: string | null, phase: string | null): void {
+  progressPlot.operationId = operationId;
+  progressPlot.phase = phase;
+  progressPlot.percent = 0;
+  progressPlot.units = 0;
+  progressPlot.sampledAt = performance.now();
+  progressPlot.speed = 0;
+  progressPlot.peak = 0;
+  progressPlot.points = [{ percent: 0, top: 54 }];
+}
+
+function updateProgressPlot(
+  operationId: string,
+  phase: string | null,
+  percent: number,
+  units: number,
+): void {
+  const now = performance.now();
+  const operationChanged = progressPlot.operationId !== operationId;
+  const phaseChanged = progressPlot.phase !== phase;
+  const rewound = percent + 0.05 < progressPlot.percent;
+  if (operationChanged || phaseChanged || rewound) {
+    resetProgressPlot(operationId, phase);
+  }
+
+  const dt = Math.max((now - progressPlot.sampledAt) / 1000, 0.12);
+  const delta = Math.max(units - progressPlot.units, 0);
+  progressPlot.sampledAt = now;
+  progressPlot.units = units;
+
+  if (delta > 0) {
+    const instant = delta / dt;
+    progressPlot.speed =
+      progressPlot.speed > 0 ? progressPlot.speed * 0.58 + instant * 0.42 : instant;
+    progressPlot.peak = Math.max(progressPlot.speed, progressPlot.peak * 0.985);
+  } else {
+    progressPlot.speed *= 0.82;
+    progressPlot.peak *= 0.99;
+  }
+
+  progressPlot.percent = Math.max(progressPlot.percent, percent);
+  const normalized =
+    progressPlot.peak > 0 ? Math.min(1, Math.max(0, progressPlot.speed / progressPlot.peak)) : 0;
+  const rawTop = 60 - normalized * 50;
+  const last = progressPlot.points[progressPlot.points.length - 1];
+  if (percent <= last.percent + 0.08) {
+    last.top = last.top * 0.6 + rawTop * 0.4;
+  } else {
+    progressPlot.points.push({ percent, top: last.top * 0.18 + rawTop * 0.82 });
+  }
+
+  while (progressPlot.points.length > PROGRESS_PLOT_MAX_POINTS) {
+    const downsampled: ProgressPlotPoint[] = [];
+    for (let index = 0; index < progressPlot.points.length; index += 2) {
+      downsampled.push(progressPlot.points[index]);
+    }
+    const end = progressPlot.points[progressPlot.points.length - 1];
+    if (downsampled[downsampled.length - 1] !== end) {
+      downsampled.push(end);
+    }
+    progressPlot.points = downsampled;
+  }
+}
+
+function measureProgressTrack(): void {
+  const rect = elements.progressTrack.getBoundingClientRect();
+  if (rect.width > 0) progressTrackWidth = rect.width;
+  if (rect.height > 0) progressTrackHeight = rect.height;
+}
+
+function ensureProgressTrackObserver(): void {
+  if (progressTrackObserved) return;
+  progressTrackObserved = true;
+  measureProgressTrack();
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(measureProgressTrack).observe(elements.progressTrack);
+  }
+}
+
+function drawProgressPlot(): void {
+  const points = progressPlot.points;
+  if (points.length === 0) {
+    elements.progressLine.setAttribute("d", "");
+    elements.progressArea.setAttribute("d", "");
+    return;
+  }
+  ensureProgressTrackObserver();
+  const segments = points.map((point) => `${point.percent.toFixed(2)} ${point.top.toFixed(2)}`);
+  const linePath = `M ${segments[0]} ${segments
+    .slice(1)
+    .map((segment) => `L ${segment}`)
+    .join(" ")}`.trim();
+  const last = points[points.length - 1];
+  const areaPath = `M 0 100 L ${segments.join(" L ")} L ${last.percent.toFixed(2)} 100 Z`;
+  const edgeX = (progressTrackWidth * Math.min(100, Math.max(0, last.percent))) / 100;
+  const edgeY = (progressTrackHeight * Math.min(92, Math.max(8, last.top))) / 100;
+  elements.progressLine.setAttribute("d", linePath);
+  elements.progressArea.setAttribute("d", areaPath);
+  elements.progressEdge.style.transform = `translate3d(${edgeX.toFixed(2)}px, ${edgeY.toFixed(2)}px, 0)`;
+}
+
+function renderProgressStats(
+  operation: OperationState | null,
+  phase: string | null,
+  units: number,
+  percent: number | null,
+  startedAt: number,
+): string {
+  const elapsedSeconds =
+    startedAt > 0 ? Math.max(0, (performance.now() - startedAt) / 1000) : 0;
+  const elapsedText = formatDuration(elapsedSeconds);
+  const rateUnit: "bytes" | "bricks" = phase === "verify" ? "bricks" : "bytes";
+  const totalUnits =
+    operation && phase !== null
+      ? phase === "verify"
+        ? operation.totalBricks
+        : operation.totalBytes
+      : null;
+  const plotMatches =
+    operation !== null &&
+    phase !== null &&
+    progressPlot.operationId === operation.operationId &&
+    progressPlot.phase === phase;
+  let rateText = "—";
+  let etaText = "—";
+  if (plotMatches && progressPlot.speed > 0) {
+    rateText = formatProgressRate(progressPlot.speed, rateUnit);
+  }
+  if (plotMatches && percent !== null && totalUnits !== null) {
+    const remaining = Math.max(0, totalUnits - units);
+    if (remaining === 0) {
+      etaText = "00:00";
+    } else if (progressPlot.speed > 0) {
+      etaText = formatDuration(remaining / progressPlot.speed, true);
+    }
+  }
+  elements.progressStats.hidden = false;
+  elements.progressRate.textContent = rateText;
+  elements.progressElapsed.textContent = elapsedText;
+  elements.progressEta.textContent = etaText;
+  return `速率 ${rateText}，已耗时 ${elapsedText}，预计剩余 ${etaText}`;
+}
+
 function renderProgress(): void {
   const active =
     state.busy === "verifying" || state.busy === "extracting" || state.busy === "packing";
   elements.progressPanel.classList.toggle("hidden", !active);
   if (!active) {
+    resetProgressPlot(null, null);
+    progressSessionStartedAt = 0;
+    progressSessionOperationId = null;
+    elements.progressStats.hidden = true;
+    elements.progressRate.textContent = "—";
+    elements.progressElapsed.textContent = "—";
+    elements.progressEta.textContent = "—";
     elements.progressTrack.classList.remove("indeterminate");
-    elements.progressFill.style.width = "0%";
+    elements.progressTrack.removeAttribute("aria-valuenow");
+    elements.progressTrack.removeAttribute("aria-valuetext");
+    elements.progressTrack.dataset.percent = "";
+    elements.progressPercent.textContent = "—";
+    elements.progressLine.setAttribute("d", "");
+    elements.progressArea.setAttribute("d", "");
     return;
   }
 
@@ -1080,6 +1300,21 @@ function renderProgress(): void {
   const operation =
     state.operation && state.operation.kind === expectedKind ? state.operation : null;
   const pending = state.pendingExtract;
+
+  const sessionOperationId = operation?.operationId ?? null;
+  if (progressSessionStartedAt === 0) {
+    progressSessionStartedAt = performance.now();
+    progressSessionOperationId = sessionOperationId;
+  } else if (
+    sessionOperationId !== null &&
+    progressSessionOperationId !== null &&
+    sessionOperationId !== progressSessionOperationId
+  ) {
+    progressSessionStartedAt = performance.now();
+    progressSessionOperationId = sessionOperationId;
+  } else if (sessionOperationId !== null && progressSessionOperationId === null) {
+    progressSessionOperationId = sessionOperationId;
+  }
 
   let title = "正在整档校验";
   if (expectedKind === "extract") {
@@ -1093,9 +1328,11 @@ function renderProgress(): void {
   const phase = operation?.phase ?? null;
   let detail = "准备中…";
   let percent: number | null = null;
+  let units = 0;
 
   if (operation) {
     if (phase === "verify") {
+      units = operation.completedBricks;
       if (operation.totalBricks !== null && operation.totalBricks > 0) {
         percent = Math.min(100, (operation.completedBricks / operation.totalBricks) * 100);
         detail = `${operation.completedBricks} / ${operation.totalBricks} 砖`;
@@ -1103,6 +1340,7 @@ function renderProgress(): void {
         detail = `${operation.completedBricks} 砖`;
       }
     } else if (phase === "streamFile" || phase === "extract" || phase === "pack") {
+      units = operation.processedBytes;
       if (operation.totalBytes !== null && operation.totalBytes > 0) {
         percent = Math.min(100, (operation.processedBytes / operation.totalBytes) * 100);
         detail = `${formatBytes(operation.processedBytes)} / ${formatBytes(operation.totalBytes)}`;
@@ -1121,8 +1359,34 @@ function renderProgress(): void {
 
   elements.progressTitle.textContent = phase ? `${title} · ${phaseLabel(phase)}` : title;
   elements.progressDetail.textContent = detail;
+  elements.progressPercent.textContent = percent === null ? "—" : `${Math.round(percent)}%`;
   elements.progressTrack.classList.toggle("indeterminate", percent === null);
-  elements.progressFill.style.width = percent === null ? "35%" : `${percent.toFixed(1)}%`;
+  elements.progressTrack.dataset.percent = percent === null ? "" : percent.toFixed(1);
+  if (percent === null) {
+    elements.progressTrack.removeAttribute("aria-valuenow");
+    elements.progressTrack.setAttribute("aria-valuetext", detail);
+    resetProgressPlot(operation?.operationId ?? null, null);
+    elements.progressLine.setAttribute("d", "");
+    elements.progressArea.setAttribute("d", "");
+    renderProgressStats(null, null, 0, null, progressSessionStartedAt);
+  } else if (operation) {
+    elements.progressTrack.setAttribute("aria-valuenow", String(Math.round(percent)));
+    updateProgressPlot(operation.operationId, phase, percent, units);
+    drawProgressPlot();
+    const statsText = renderProgressStats(
+      operation,
+      phase,
+      units,
+      percent,
+      progressSessionStartedAt,
+    );
+    elements.progressTrack.setAttribute(
+      "aria-valuetext",
+      `${Math.round(percent)}%，${detail}，${statsText}`,
+    );
+  } else {
+    renderProgressStats(null, phase, 0, null, progressSessionStartedAt);
+  }
   const operationPrefix = operation ? `任务 ${operation.operationId} · ` : "";
   elements.progressNote.textContent =
     expectedKind === "pack"

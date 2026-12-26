@@ -23,7 +23,7 @@ async function findTarget() {
   for (let i = 0; i < 90; i += 1) {
     try {
       const list = await (await fetch(`${base}/json/list`)).json();
-      const t = list.find((x) => x.type === "page" && x.url.includes("tauri.localhost"));
+      const t = list.find((x) => x.type === "page" && (x.url.includes("tauri.localhost") || x.url.includes("localhost:1420")));
       if (t) return t;
     } catch {}
     await sleep(250);
@@ -219,8 +219,30 @@ const layoutSnapshotExpr = `(() => {
     tableClientWidth: document.querySelector(".table-wrap")?.clientWidth ?? 0,
     searchFontSize: parseFloat(getComputedStyle(document.getElementById("search-input")).fontSize),
     passwordFontSize: document.getElementById("password-block")?.classList.contains("hidden") ? null : parseFloat(getComputedStyle(document.getElementById("password-input")).fontSize),
+    versionBadge: (() => {
+      const el = document.querySelector(".version-badge");
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { width: r.width, height: r.height, left: r.left, right: r.right, top: r.top, bottom: r.bottom, whiteSpace: getComputedStyle(el).whiteSpace };
+    })(),
+    brandIconOverlap: (() => {
+      const a = document.querySelector(".brand")?.getBoundingClientRect();
+      const b = document.querySelector(".topbar-icons")?.getBoundingClientRect();
+      if (!a || !b) return null;
+      return !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+    })(),
+    topbarBtnWidths: [
+      document.getElementById("pack-open-btn")?.getBoundingClientRect().width ?? 0,
+      document.getElementById("pick-btn")?.getBoundingClientRect().width ?? 0,
+    ],
   };
 })()`;
+
+const checkTopbarNoSqueeze = (tag, snap) => {
+  const b = snap.versionBadge;
+  check(`${tag}.versionBadgeSingleLineNotSqueezed`, Boolean(b) && b.whiteSpace === "nowrap" && b.height <= 22 && b.height >= 14 && b.width >= 36, b);
+  check(`${tag}.brandDoesNotOverlapIcons`, snap.brandIconOverlap === false, { overlap: snap.brandIconOverlap });
+};
 
 await send("Runtime.enable");
 await send("Page.enable");
@@ -249,6 +271,8 @@ if (mode === "responsive") {
   check("m390.searchInputFont16", m390.searchFontSize >= 16, m390.searchFontSize);
   check("m390.touchNoHoverLumen", m390.btnBeforeDisplay === "none" && m390.btnAfterDisplay === "none", { before: m390.btnBeforeDisplay, after: m390.btnAfterDisplay });
   check("m390.touchNoBackdropBlur", m390.backdropFilter === "none", m390.backdropFilter);
+  checkTopbarNoSqueeze("m390", m390);
+  check("m390.topbarButtonsEqualWidth", Math.abs(m390.topbarBtnWidths[0] - m390.topbarBtnWidths[1]) <= 1, m390.topbarBtnWidths);
 
   // Select 3 files on mobile via click and show progress
   await evaluate(`(() => {
@@ -335,11 +359,24 @@ if (mode === "responsive") {
   result.snapshots.m360 = m360;
   check("m360.noPageHorizontalOverflow", m360.docScrollWidth <= m360.innerWidth, { doc: m360.docScrollWidth, win: m360.innerWidth });
   check("m360.tableNoHorizontalScroll", m360.tableScrollWidth <= m360.tableClientWidth + 1, { sw: m360.tableScrollWidth, cw: m360.tableClientWidth });
+  checkTopbarNoSqueeze("m360", m360);
+  check("m360.topbarButtonsEqualWidth", Math.abs(m360.topbarBtnWidths[0] - m360.topbarBtnWidths[1]) <= 1, m360.topbarBtnWidths);
   await shot("ui-m03-mobile-360-list");
   await evaluate(`document.getElementById("close-btn").click()`);
   await sleep(150);
   await evaluate(`document.querySelector(".workspace").scrollTop = 0; true`);
   await shot("ui-m04-mobile-360-empty");
+
+  // 2b) Extra-small Android 320x680: badge must never wrap into vertical characters
+  await setViewport(320, 680, true, 2);
+  await cleanReload();
+  await installMockAndOpen();
+  await evaluate(`document.querySelector(".workspace").scrollTop = 0; true`);
+  const m320 = await evaluate(layoutSnapshotExpr);
+  result.snapshots.m320 = m320;
+  check("m320.noPageHorizontalOverflow", m320.docScrollWidth <= m320.innerWidth, { doc: m320.docScrollWidth, win: m320.innerWidth });
+  checkTopbarNoSqueeze("m320", m320);
+  check("m320.topbarButtonsEqualWidth", Math.abs(m320.topbarBtnWidths[0] - m320.topbarBtnWidths[1]) <= 1, m320.topbarBtnWidths);
 
   // 3) Tablet 768x1024 (desktop two-col compact branch)
   await setViewport(768, 1024, false, 1);

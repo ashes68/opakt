@@ -284,8 +284,19 @@ const snap = () =>
       clearSelectionDisabled: disabled("clear-selection-btn"),
       progressHidden: hidden("progress-panel"),
       progressTitle: text("progress-title"),
+      progressPercent: text("progress-percent"),
       progressDetail: text("progress-detail"),
-      progressFillWidth: document.getElementById("progress-fill")?.style.width ?? null,
+      progressStats: text("progress-stats"),
+      progressStatsHidden: hidden("progress-stats"),
+      progressRate: text("progress-rate"),
+      progressElapsed: text("progress-elapsed"),
+      progressEta: text("progress-eta"),
+      progressGraph: document.getElementById("progress-line")?.getAttribute("d") ?? null,
+      progressAreaPath: document.getElementById("progress-area")?.getAttribute("d") ?? null,
+      progressEdgeTransform: document.getElementById("progress-edge")?.style.transform ?? null,
+      progressEdgeInlineLeft: document.getElementById("progress-edge")?.style.left ?? null,
+      progressAriaNow: document.getElementById("progress-track")?.getAttribute("aria-valuenow") ?? null,
+      progressAriaValueText: document.getElementById("progress-track")?.getAttribute("aria-valuetext") ?? null,
       progressIndeterminate: document.getElementById("progress-track")?.classList.contains("indeterminate") ?? null,
       cancelDisabled: disabled("cancel-operation-btn"),
       cancelText: text("cancel-operation-btn"),
@@ -342,6 +353,8 @@ check(
 );
 await evaluate(`window.__mock.emit({ operationId: "op-000002", kind: "extract", phase: null, completedBricks: 0, totalBricks: null, processedBytes: 0, totalBytes: null })`);
 await waitFor(`document.getElementById("cancel-operation-btn")?.disabled === false`, "started event");
+s = await snap();
+check("selectedExtract.indeterminateFeedback", s.progressIndeterminate === true && s.progressPercent === "—" && s.progressAriaNow === null && s.progressAriaValueText === "准备中…", { percent: s.progressPercent, indeterminate: s.progressIndeterminate, ariaNow: s.progressAriaNow, ariaText: s.progressAriaValueText });
 await evaluate(`window.__mock.emit({ operationId: "op-000002", kind: "extract", phase: "streamFile", completedBricks: 0, totalBricks: null, processedBytes: 512, totalBytes: 1198 })`);
 await waitFor(`document.getElementById("progress-detail")?.textContent.includes("512 B")`, "streamFile progress");
 s = await snap();
@@ -405,13 +418,14 @@ await evaluate(`window.__mock.emit({ operationId: "op-000004", kind: "extract", 
 await waitFor(`document.getElementById("progress-detail")?.textContent.includes("1 / 2 砖")`, "full verify brick progress");
 s = await snap();
 check("fullExtract.verifyTitle", s.progressTitle === "正在全部提取 · 整档校验", s.progressTitle);
-check("fullExtract.verifyPercent", s.progressFillWidth === "50%", s.progressFillWidth);
+check("fullExtract.verifyPercent", s.progressPercent === "50%" && s.progressGraph?.includes("L ") && s.progressAreaPath?.endsWith("Z") && s.progressEdgeTransform?.startsWith("translate3d(") && s.progressEdgeInlineLeft === "" && s.progressAriaNow === "50", { percent: s.progressPercent, graph: s.progressGraph, area: s.progressAreaPath, edge: s.progressEdgeTransform, ariaNow: s.progressAriaNow });
+check("fullExtract.verifyStats", s.progressStatsHidden === false && s.progressStats.includes("速率") && s.progressRate.endsWith("砖/s") && s.progressElapsed === "00:00" && s.progressEta !== "—", { stats: s.progressStats, rate: s.progressRate, elapsed: s.progressElapsed, eta: s.progressEta });
 check("fullExtract.verifyState", s.stateVerifyValue === "全部提取中（含前置整档校验）", s.stateVerifyValue);
 await evaluate(`window.__mock.emit({ operationId: "op-000004", kind: "extract", phase: "streamFile", completedBricks: 2, totalBricks: 2, processedBytes: 1198, totalBytes: 1198 })`);
 await waitFor(`document.getElementById("progress-detail")?.textContent.includes("1.17 KiB")`, "full stream progress");
 s = await snap();
 check("fullExtract.streamTitle", s.progressTitle === "正在全部提取 · 读取成员", s.progressTitle);
-check("fullExtract.streamPercent", s.progressFillWidth === "100%", s.progressFillWidth);
+check("fullExtract.streamPercent", s.progressPercent === "100%" && s.progressGraph?.includes("L "), { percent: s.progressPercent, graph: s.progressGraph });
 await evaluate(`window.__mock.resolveExtract({
   operationId: "op-000004",
   mode: "full",
@@ -483,8 +497,14 @@ const packSnap = () => evaluate(`(() => ({
   activeId: document.activeElement?.id ?? null,
   progressHidden: document.getElementById("progress-panel").classList.contains("hidden"),
   progressTitle: document.getElementById("progress-title").textContent,
+  progressPercent: document.getElementById("progress-percent").textContent,
   progressDetail: document.getElementById("progress-detail").textContent,
-  progressFillWidth: document.getElementById("progress-fill").style.width,
+  progressStats: document.getElementById("progress-stats").textContent,
+  progressStatsHidden: document.getElementById("progress-stats").classList.contains("hidden") || document.getElementById("progress-stats").hidden,
+  progressRate: document.getElementById("progress-rate").textContent,
+  progressElapsed: document.getElementById("progress-elapsed").textContent,
+  progressEta: document.getElementById("progress-eta").textContent,
+  progressGraph: document.getElementById("progress-line").getAttribute("d"),
   cancelDisabled: document.getElementById("cancel-operation-btn").disabled,
   packResultHidden: document.getElementById("pack-result").classList.contains("hidden"),
   packBadge: document.getElementById("pack-badge").textContent,
@@ -555,7 +575,8 @@ await evaluate(`window.__mock.emit({ operationId: "op-pack-1", kind: "pack", pha
 await evaluate(`window.__mock.emit({ operationId: "op-pack-1", kind: "pack", phase: "pack", completedBricks: 1, totalBricks: null, processedBytes: 3072, totalBytes: 6144 })`);
 await waitFor(`document.getElementById("progress-detail")?.textContent.includes("3.00 KiB")`, "pack progress detail");
 p = await packSnap();
-check("pack.byteProgress", p.progressDetail === "3.00 KiB / 6.00 KiB" && p.progressFillWidth === "50%" && p.progressTitle.includes("打包") && p.cancelDisabled === false, p);
+check("pack.byteProgress", p.progressDetail === "3.00 KiB / 6.00 KiB" && p.progressPercent === "50%" && p.progressGraph?.includes("L ") && p.progressTitle.includes("打包") && p.cancelDisabled === false, p);
+check("pack.byteRateStats", p.progressStatsHidden === false && p.progressRate.endsWith("KiB/s") && p.progressElapsed === "00:00" && p.progressEta !== "—", { stats: p.progressStats, rate: p.progressRate, elapsed: p.progressElapsed, eta: p.progressEta });
 
 await evaluate(`document.getElementById("cancel-operation-btn").click()`);
 await waitFor(`document.getElementById("cancel-operation-btn")?.textContent === "正在取消…"`, "pack cancel clicked");

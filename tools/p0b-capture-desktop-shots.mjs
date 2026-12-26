@@ -178,11 +178,17 @@ await evaluate(`window.__shotMock.emit({
   operationId: "op-000301", kind: "extract", phase: null,
   completedBricks: 0, totalBricks: null, processedBytes: 0, totalBytes: null
 }); true`);
-await evaluate(`window.__shotMock.emit({
-  operationId: "op-000301", kind: "extract", phase: "streamFile",
-  completedBricks: 1, totalBricks: 2,
-  processedBytes: 126000, totalBytes: 195336
-}); true`);
+for (const [processedBytes, delayMs] of [
+  [15000, 150], [23000, 140], [25000, 180], [26500, 420], [42000, 180],
+  [56000, 160], [58000, 450], [79000, 200], [101000, 170], [126000, 220],
+]) {
+  await sleep(delayMs);
+  await evaluate(`window.__shotMock.emit({
+    operationId: "op-000301", kind: "extract", phase: "streamFile",
+    completedBricks: 1, totalBricks: 2,
+    processedBytes: ${processedBytes}, totalBytes: 195336
+  }); true`);
+}
 await shot("ui-03-progress-light");
 // Resolve cleanly as cancelled so state resets without error banner.
 await evaluate(`window.__shotMock.pendingExtract(false, {
@@ -208,11 +214,17 @@ await evaluate(`window.__shotMock.emit({
   operationId: "op-000301", kind: "extract", phase: null,
   completedBricks: 0, totalBricks: null, processedBytes: 0, totalBytes: null
 }); true`);
-await evaluate(`window.__shotMock.emit({
-  operationId: "op-000301", kind: "extract", phase: "streamFile",
-  completedBricks: 1, totalBricks: 2,
-  processedBytes: 187200, totalBytes: 195336
-}); true`);
+for (const [processedBytes, delayMs] of [
+  [19000, 150], [41000, 140], [43000, 200], [44500, 480], [68000, 190],
+  [86000, 170], [88500, 430], [118000, 180], [149000, 160], [187200, 210],
+]) {
+  await sleep(delayMs);
+  await evaluate(`window.__shotMock.emit({
+    operationId: "op-000301", kind: "extract", phase: "streamFile",
+    completedBricks: 1, totalBricks: 2,
+    processedBytes: ${processedBytes}, totalBytes: 195336
+  }); true`);
+}
 const cancelPt = await evaluate(`(() => {
   const c = document.getElementById("cancel-operation-btn").getBoundingClientRect();
   return { x: c.left + c.width * 0.5, y: c.top + c.height * 0.5 };

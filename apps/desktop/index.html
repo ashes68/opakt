@@ -22,63 +22,67 @@
         </div>
 
         <div class="topbar-actions">
-          <button
-            id="effects-toggle"
-            class="icon-btn"
-            type="button"
-            data-effective="full"
-            title="视觉效果：完整（点击切换为精简模式）"
-            aria-label="切换视觉效果模式"
-          >
-            <svg class="fx-icon-full" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3.5l2.2 5.8 5.8 2.2-5.8 2.2L12 19.5l-2.2-5.8L4 11.5l5.8-2.2z" />
-            </svg>
-            <svg class="fx-icon-lite hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-              <circle cx="12" cy="12" r="7.5" />
-              <path d="M12 4.5a7.5 7.5 0 0 1 0 15" stroke-linecap="round" />
-            </svg>
-          </button>
-
-          <div class="menu-wrap">
+          <div class="topbar-icons">
             <button
-              id="theme-toggle"
+              id="effects-toggle"
               class="icon-btn"
               type="button"
-              title="主题：跟随系统"
-              aria-label="选择主题"
-              aria-haspopup="menu"
-              aria-expanded="false"
-              aria-controls="theme-menu"
+              data-effective="full"
+              title="视觉效果：完整（点击切换为精简模式）"
+              aria-label="切换视觉效果模式"
             >
-              <svg class="theme-icon-system" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                <circle cx="12" cy="12" r="8" />
-                <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
+              <svg class="fx-icon-full" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3.5l2.2 5.8 5.8 2.2-5.8 2.2L12 19.5l-2.2-5.8L4 11.5l5.8-2.2z" />
               </svg>
-              <svg class="theme-icon-light hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" />
-              </svg>
-              <svg class="theme-icon-dark hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" />
+              <svg class="fx-icon-lite hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <circle cx="12" cy="12" r="7.5" />
+                <path d="M12 4.5a7.5 7.5 0 0 1 0 15" stroke-linecap="round" />
               </svg>
             </button>
 
-            <div id="theme-menu" class="theme-menu hidden" role="menu" aria-label="外观主题">
-              <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="system" aria-checked="true">
-                <span>跟随系统</span>
-                <span id="theme-system-state" class="opt-meta">当前浅色</span>
+            <div class="menu-wrap">
+              <button
+                id="theme-toggle"
+                class="icon-btn"
+                type="button"
+                title="主题：跟随系统"
+                aria-label="选择主题"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="theme-menu"
+              >
+                <svg class="theme-icon-system" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
+                </svg>
+                <svg class="theme-icon-light hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" />
+                </svg>
+                <svg class="theme-icon-dark hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" />
+                </svg>
               </button>
-              <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="light" aria-checked="false">
-                <span>浅色</span>
-              </button>
-              <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="dark" aria-checked="false">
-                <span>深色</span>
-              </button>
+
+              <div id="theme-menu" class="theme-menu hidden" role="menu" aria-label="外观主题">
+                <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="system" aria-checked="true">
+                  <span>跟随系统</span>
+                  <span id="theme-system-state" class="opt-meta">当前浅色</span>
+                </button>
+                <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="light" aria-checked="false">
+                  <span>浅色</span>
+                </button>
+                <button type="button" class="theme-option" role="menuitemradio" data-theme-mode="dark" aria-checked="false">
+                  <span>深色</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          <button id="pack-open-btn" class="btn" type="button" title="新建一个 .pakt 压缩包">新建压缩包…</button>
-          <button id="pick-btn" class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
+          <div class="topbar-buttons">
+            <button id="pack-open-btn" class="btn" type="button" title="新建一个 .pakt 压缩包">新建压缩包…</button>
+            <button id="pick-btn" class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
+          </div>
         </div>
       </header>
 
@@ -261,12 +265,60 @@
             <div class="progress-head">
               <div class="progress-heading">
                 <strong id="progress-title">准备中…</strong>
+                <span id="progress-percent" class="progress-percent">—</span>
                 <span id="progress-detail" class="progress-detail">—</span>
               </div>
               <button id="cancel-operation-btn" class="btn btn-secondary btn-small" type="button" disabled>取消</button>
             </div>
-            <div id="progress-track" class="progress-track indeterminate">
-              <div id="progress-fill" class="progress-fill"></div>
+            <div
+              id="progress-track"
+              class="progress-track indeterminate"
+              role="progressbar"
+              aria-label="操作进度"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <svg class="progress-chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="progress-area-gradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" class="progress-area-top" />
+                    <stop offset="100%" class="progress-area-bottom" />
+                  </linearGradient>
+                  <linearGradient id="progress-line-gradient" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" class="progress-line-start" />
+                    <stop offset="100%" class="progress-line-end" />
+                  </linearGradient>
+                </defs>
+                <g class="progress-grid">
+                  <line x1="20" y1="0" x2="20" y2="100" />
+                  <line x1="40" y1="0" x2="40" y2="100" />
+                  <line x1="60" y1="0" x2="60" y2="100" />
+                  <line x1="80" y1="0" x2="80" y2="100" />
+                  <line x1="0" y1="25" x2="100" y2="25" />
+                  <line x1="0" y1="50" x2="100" y2="50" />
+                  <line x1="0" y1="75" x2="100" y2="75" />
+                </g>
+                <g class="progress-series">
+                  <path id="progress-area" class="progress-area" d="" />
+                  <path id="progress-line" class="progress-line" d="" />
+                </g>
+                <g class="progress-wave">
+                  <g>
+                    <path class="progress-wave-area" d="M0 62 C8 28 17 28 25 62 S42 96 50 62 S67 28 75 62 S92 96 100 62 L100 100 L0 100 Z" />
+                    <path class="progress-wave-line" d="M0 62 C8 28 17 28 25 62 S42 96 50 62 S67 28 75 62 S92 96 100 62" />
+                  </g>
+                  <g>
+                    <path class="progress-wave-area" d="M100 62 C108 28 117 28 125 62 S142 96 150 62 S167 28 175 62 S192 96 200 62 L200 100 L100 100 Z" />
+                    <path class="progress-wave-line" d="M100 62 C108 28 117 28 125 62 S142 96 150 62 S167 28 175 62 S192 96 200 62" />
+                  </g>
+                </g>
+              </svg>
+              <span id="progress-edge" class="progress-edge" aria-hidden="true"></span>
+            </div>
+            <div id="progress-stats" class="progress-stats" hidden>
+              <span>速率 <strong id="progress-rate">—</strong></span>
+              <span>已耗时 <strong id="progress-elapsed">—</strong></span>
+              <span>预计剩余 <strong id="progress-eta">—</strong></span>
             </div>
             <p id="progress-note" class="hint progress-note">取消在数据块或文件边界生效；已解压的文件会保留，未写完的临时文件会清理。</p>
           </div>

@@ -352,9 +352,13 @@ code,
   letter-spacing: -0.01em;
   color: var(--ink);
   line-height: 1.2;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .version-badge {
+  display: inline-flex;
+  align-items: center;
   font-family: var(--mono);
   font-size: 10px;
   line-height: 16px;
@@ -363,9 +367,19 @@ code,
   border: 1px solid var(--line);
   color: var(--muted);
   background: var(--panel-subtle);
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.topbar-icons,
+.topbar-buttons {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1530,7 +1544,7 @@ code,
   color: var(--faint);
 }
 
-/* ── 进度面板：底部仪表光轨 ───────────────────────────── */
+/* ── 进度面板：折线图与进度条合一 ─────────────────────── */
 
 .progress-panel {
   flex: 0 0 auto;
@@ -1561,6 +1575,16 @@ code,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.progress-percent {
+  flex: 0 0 auto;
+  min-width: 3.4ch;
+  color: var(--accent-ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 .progress-detail {
   color: var(--accent-ink);
   font-family: var(--mono);
@@ -1572,39 +1596,116 @@ code,
 
 .progress-track {
   position: relative;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--panel-subtle);
+  height: 38px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--panel-solid), var(--panel-subtle));
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
   overflow: hidden;
+  isolation: isolate;
 }
-.progress-fill {
-  position: relative;
-  overflow: hidden;
+.progress-chart {
+  display: block;
+  width: 100%;
   height: 100%;
-  width: 0;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent-strong), var(--accent-bright));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 12px rgba(79, 141, 120, 0.35);
-  transition: width 120ms linear;
 }
-.progress-fill::after {
-  content: "";
+.progress-grid line {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  opacity: 0.42;
+  vector-effect: non-scaling-stroke;
+}
+.progress-area {
+  fill: url(#progress-area-gradient);
+}
+.progress-area-top {
+  stop-color: var(--accent-bright);
+  stop-opacity: 0.5;
+}
+.progress-area-bottom {
+  stop-color: var(--accent);
+  stop-opacity: 0.04;
+}
+.progress-line-start {
+  stop-color: var(--accent-strong);
+}
+.progress-line-end {
+  stop-color: var(--accent-bright);
+}
+.progress-line {
+  fill: none;
+  stroke: url(#progress-line-gradient);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 3px var(--accent-soft));
+}
+.progress-edge {
   position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    105deg,
-    transparent 15%,
-    rgba(255, 255, 255, 0.28) 50%,
-    transparent 85%
-  );
-  background-size: 220% 100%;
-  animation: silk-sheen 2.8s ease-in-out infinite;
+  left: 0;
+  top: 0;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  box-shadow: 0 0 0 2px var(--panel-solid), 0 0 8px var(--accent-line);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  transition: transform 120ms linear, opacity 120ms ease;
+}
+.progress-track:not(.indeterminate) .progress-edge {
+  opacity: 1;
 }
 
-.progress-track.indeterminate .progress-fill {
-  width: 32% !important;
-  animation: progress-slide 1.35s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+.progress-wave {
+  opacity: 0;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: 0 0;
+}
+.progress-wave-area {
+  fill: url(#progress-area-gradient);
+  opacity: 0.65;
+}
+.progress-wave-line {
+  fill: none;
+  stroke: var(--accent-bright);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 3px var(--accent-soft));
+}
+.progress-track.indeterminate .progress-series,
+.progress-track.indeterminate .progress-edge {
+  opacity: 0;
+}
+.progress-track.indeterminate .progress-wave {
+  opacity: 1;
+  animation: progress-wave-scroll 2.2s linear infinite;
+}
+
+.progress-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.progress-stats[hidden] {
+  display: none;
+}
+.progress-stats strong {
+  color: var(--accent-ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .progress-note {
@@ -1615,20 +1716,12 @@ code,
   text-overflow: ellipsis;
 }
 
-@keyframes silk-sheen {
-  0% {
-    background-position: 160% 0;
-  }
-  100% {
-    background-position: -60% 0;
-  }
-}
-@keyframes progress-slide {
+@keyframes progress-wave-scroll {
   from {
-    transform: translateX(-110%);
+    transform: translateX(0);
   }
   to {
-    transform: translateX(320%);
+    transform: translateX(-50%);
   }
 }
 @keyframes rise-in {
@@ -1858,11 +1951,12 @@ code,
   background-color: var(--panel-subtle);
 }
 
-:root[data-effects="lite"] .progress-fill {
-  box-shadow: none;
+:root[data-effects="lite"] .progress-line,
+:root[data-effects="lite"] .progress-wave-line {
+  filter: none;
 }
-:root[data-effects="lite"] .progress-fill::after {
-  display: none;
+:root[data-effects="lite"] .progress-edge {
+  box-shadow: 0 0 0 2px var(--panel-solid);
 }
 :root[data-effects="lite"] .state-item.ok .state-dot,
 :root[data-effects="lite"] .state-item.warn .state-dot,
@@ -1968,28 +2062,56 @@ code,
  */
 
 @media (max-width: 640px) {
+  /* 手机顶栏两行布局：第一行品牌+徽标与图标按钮，第二行两个主操作等宽并排，
+     避免四个控件与徽标抢同一行宽度导致徽标被压成竖排。 */
   .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 8px;
+    align-items: center;
     height: auto;
     min-height: 50px;
-    padding: 7px 10px;
-    padding-top: calc(7px + env(safe-area-inset-top, 0px));
+    padding: 8px 12px;
+    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    padding-left: calc(12px + env(safe-area-inset-left, 0px));
+    padding-right: calc(12px + env(safe-area-inset-right, 0px));
   }
   .brand {
+    grid-column: 1;
+    grid-row: 1;
     gap: 8px;
+    min-width: 0;
   }
   .brand-name {
     font-size: 15px;
   }
   .topbar-actions {
-    gap: 7px;
+    display: contents;
+  }
+  .topbar-icons {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    gap: 6px;
+  }
+  .topbar-buttons {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .topbar-buttons .btn {
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 10px;
+    font-size: 12px;
+    text-align: center;
   }
   .icon-btn {
-    width: 33px;
-    height: 33px;
-  }
-  .topbar .btn-primary {
-    padding: 6px 12px;
-    font-size: 12px;
+    width: 32px;
+    height: 32px;
   }
 
   .workspace {
@@ -2242,7 +2364,10 @@ code,
     box-shadow: 0 10px 30px -10px rgba(20, 40, 33, 0.32), var(--shadow-panel);
   }
   .workspace:has(.progress-panel:not(.hidden)) {
-    padding-bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(170px + env(safe-area-inset-bottom, 0px));
+  }
+  .progress-track {
+    height: 34px;
   }
   .progress-heading {
     flex-wrap: wrap;
@@ -2253,6 +2378,13 @@ code,
   }
   .progress-detail {
     font-size: 11.5px;
+  }
+  .progress-stats {
+    gap: 2px 10px;
+    font-size: 10px;
+  }
+  .progress-stats strong {
+    font-size: 10px;
   }
   #cancel-operation-btn {
     min-height: 32px;
@@ -2314,7 +2446,7 @@ code,
     width: 27px;
     height: 27px;
   }
-  .topbar-actions {
+  .topbar-icons {
     gap: 5px;
   }
 }
@@ -2329,12 +2461,12 @@ code,
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
-  .progress-track.indeterminate .progress-fill {
+  .progress-track.indeterminate .progress-wave {
     animation: none !important;
-    transform: translateX(100%);
+    transform: translateX(0);
   }
-  .progress-fill::after {
-    display: none;
+  .progress-edge {
+    transition: none !important;
   }
   .modal-card {
     animation: none !important;

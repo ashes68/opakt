@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$AppPath = "",
-    [string]$OutputJson = ""
+    [string]$OutputJson = "",
+    [switch]$AllowExisting
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,19 +20,22 @@ function Invoke-OneMode {
         [bool]$DisableGpu,
         [string]$ModeName
     )
-    if (Get-Process -Name "opakt-desktop" -ErrorAction SilentlyContinue) {
+    if (-not $AllowExisting -and (Get-Process -Name "opakt-desktop" -ErrorAction SilentlyContinue)) {
         throw "An opakt-desktop process is already running; refusing to start another instance."
     }
     if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
         throw "Port $Port is already listening; refusing to reuse it."
     }
 
-    $baselinePids = @(Get-Process -Name "msedgewebview2" -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    $udfPath = Join-Path $env:TEMP ("opakt-adaptive-udf-" + $ModeName + "-" + $Port)
+    if (Test-Path -LiteralPath $udfPath) { Remove-Item -LiteralPath $udfPath -Recurse -Force -ErrorAction SilentlyContinue }
     $oldArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    $oldUdf = $env:WEBVIEW2_USER_DATA_FOLDER
     $process = $null
     $raw = ""
     $exitCode = 1
     try {
+        $env:WEBVIEW2_USER_DATA_FOLDER = $udfPath
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = if ($DisableGpu) { "--remote-debugging-port=$Port --disable-gpu" } else { "--remote-debugging-port=$Port" }
         $process = Start-Process -FilePath $AppPath -WorkingDirectory $root -PassThru
         $nodeOut = & node $scriptMjs $Port $shotDir $ModeName 2>&1
@@ -52,15 +56,23 @@ function Invoke-OneMode {
             }
         }
         Start-Sleep -Milliseconds 800
-        $remaining = @(Get-Process -Name "msedgewebview2" -ErrorAction SilentlyContinue | Where-Object { $baselinePids -notcontains $_.Id })
-        foreach ($p in $remaining) {
-            try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+        # Only stop WebView2 processes belonging to THIS test's dedicated user data folder.
+        $testWv = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($udfPath) })
+        foreach ($p in $testWv) {
+            try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
         }
         if ($null -eq $oldArgs) {
             Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
         } else {
             $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $oldArgs
         }
+        if ($null -eq $oldUdf) {
+            Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
+        } else {
+            $env:WEBVIEW2_USER_DATA_FOLDER = $oldUdf
+        }
+        Start-Sleep -Milliseconds 500
+        Remove-Item -LiteralPath $udfPath -Recurse -Force -ErrorAction SilentlyContinue
     }
     [ordered]@{
         mode = $ModeName
