@@ -1,12 +1,13 @@
 {
   "name": "Opakt",
-  "version": "2.0",
+  "version": "3.0",
   "concept": {
+    "name": "验印 / VERIFIED SEAL",
     "zh": "解压 / 解",
-    "en": "OPENED — SHEET EMERGING",
+    "en": "OPENED — SHEET EMERGING, SAME SEAL",
     "type": "downstream desktop archive app",
     "upstream": "Pakt",
-    "note": "与 Pakt 共用同一只文件夹和同一组拉链拉头；Opakt 多出一页正在抽出的纸，代表解压。"
+    "note": "与 Pakt 共用同一只文件夹、同一组拉链钥匙孔拉头与同一枚盲压印盾牌对勾封签；Opakt 多出一页 6° 抽出的纸页。安全线索长在结构里：钥匙孔拉头 + 左下盲压印封签。"
   },
   "appIcon": {
     "viewBox": [
@@ -22,66 +23,135 @@
       "width": 232,
       "height": 232,
       "cornerRadius": 54,
-      "fill": "#24221e",
+      "finish": "smoked frosted glass (M2/C+): layered gradient + sage/warm/mint radial light + sheen + fine grain + rim",
+      "gradient": [
+        "#302f2a",
+        "#211f1b",
+        "#151411"
+      ],
       "darkSurfaceEdge": "#4a463d",
-      "darkSurfaceEdgeWidth": 2.5
+      "darkSurfaceEdgeWidth": 2.2
     },
     "folder": {
-      "path": "M 40 192 L 40 68 Q 40 48 60 48 L 100 48 Q 114 48 122 60 L 130 72 L 196 72 Q 216 72 216 92 L 216 192 Q 216 212 196 212 L 60 212 Q 40 212 40 192 Z",
+      "path": "M 40 192 L 40 68 Q 40 48 60 48 L 100 48 Q 114 48 122 60 L 127.2 67.8 Q 130 72 135 72 L 196 72 Q 216 72 216 92 L 216 192 Q 216 212 196 212 L 60 212 Q 40 212 40 192 Z",
       "fill": "#f8f6f1",
-      "cornerRadius": 20
+      "cornerRadius": 20,
+      "bounds": {
+        "x": 40,
+        "y": 46,
+        "width": 176,
+        "height": 164
+      }
+    },
+    "label": [
+      [
+        58,
+        82,
+        54,
+        6,
+        0.56,
+        "#2c5e50"
+      ],
+      [
+        58,
+        93,
+        34,
+        6,
+        0.14,
+        "#24221e"
+      ]
+    ],
+    "band": {
+      "x": 40,
+      "y": 116,
+      "width": 176,
+      "height": 52,
+      "rx": 0,
+      "tone": "warm paper gradient #eee8dd → #e3dcd0 → #d6cec0 with inset edge"
     },
     "zipper": {
-      "teeth": 8,
-      "toothWidth": 8,
-      "toothHeight": 20,
-      "step": 13,
-      "x0": 62,
-      "centerY": 146,
+      "teeth": 6,
+      "toothWidth": 11.0,
+      "toothHeight": 24.0,
+      "step": 17.0,
+      "x0": 55,
+      "centerY": 142,
+      "alternateOffset": 5.0,
       "fill": "#24221e"
     },
     "pull": {
       "center": [
-        186,
-        146
+        182,
+        142
       ],
       "slider": [
-        44,
-        30
+        50,
+        32
       ],
-      "sliderRadius": 10,
-      "sliderFill": "#4f8d78",
+      "sliderRadius": 13,
       "tab": [
-        22,
-        44
+        26,
+        45
       ],
-      "tabRadius": 11,
-      "tabFill": "#7eb8a3",
-      "holeRadius": 5,
-      "holeFill": "#24221e"
+      "tabRadius": 13,
+      "tabOffsetY": 8,
+      "keyhole": {
+        "radius": 5.8,
+        "centerYOffset": 30.8,
+        "slotTop": 1.6,
+        "slotBottom": 13.6,
+        "halfTop": 2.35,
+        "halfBottom": 3.45
+      },
+      "sliderFill": "url(body gradient)",
+      "tabFill": "url(tab gradient)",
+      "keyholeFill": "#24221e"
     },
     "sheet": {
-      "x": 142,
-      "y": 22,
-      "width": 78,
-      "height": 104,
-      "cornerRadius": 9,
-      "rotationDeg": 8,
+      "x": 134,
+      "y": 39,
+      "width": 68,
+      "height": 82,
+      "cornerRadius": 10,
+      "rotationDeg": 6,
+      "pivot": [
+        168,
+        81
+      ],
       "fill": "#f8f6f1",
       "stroke": "#24221e",
-      "strokeWidth": 10,
+      "strokeWidth": 8,
       "lineColor": "#2c5e50",
       "lines": [
         [
-          0.26,
-          0.58
+          146,
+          48,
+          34,
+          5.5
         ],
         [
-          0.42,
-          0.4
+          146,
+          58.5,
+          22,
+          5.5
         ]
+      ]
+    },
+    "seal": {
+      "center": [
+        73,
+        188
       ],
-      "lineHeight": 6.5
+      "localY": 190,
+      "radius": 12.4,
+      "innerRadius": 9.25,
+      "motif": "shield + check",
+      "shield": [
+        9.0,
+        11.1
+      ],
+      "style": "blind emboss on paper (paper tone)",
+      "opacityNote": "低对比；不描边、不上色"
     }
   },
   "compactMark": {
@@ -91,15 +161,18 @@
       32,
       32
     ],
-    "note": "32 网格手调：文件夹 / 抽出纸页 / 5 齿 / 加粗拉头；与 app icon 同轮廓"
+    "teeth": 5,
+    "note": "32 网格手调：文件夹 / 抽出纸页 / 5 齿 / 加粗拉头 / 钥匙孔；省略盲压印封签。"
   },
   "colors": {
     "light": {
       "surface": "#ebe8e1",
       "panel": "#f8f6f1",
+      "panel2": "#f2efe8",
       "ink": "#24221e",
       "inkSoft": "#46423a",
       "muted": "#7a7468",
+      "faint": "#a49d90",
       "accent": "#2c5e50",
       "accentStrong": "#20483d",
       "accentBright": "#4f8d78",
@@ -108,24 +181,32 @@
     "dark": {
       "surface": "#131514",
       "panel": "#1c1f1d",
+      "panel2": "#171918",
       "ink": "#ece8de",
       "inkSoft": "#c8c3b7",
       "muted": "#948e82",
+      "faint": "#6b675d",
       "accent": "#7eb8a3",
       "accentStrong": "#6aa892",
-      "accentBright": "#a5d8c4"
+      "accentBright": "#a5d8c4",
+      "accentHigh": "#a5d8c4",
+      "darkSurfaceEdge": "#4a463d"
     }
   },
   "rules": {
     "minAppIconPx": 16,
-    "compactMarkPx": "<= 32",
-    "darkSurfaceEdge": "#4a463d",
+    "compactMarkPx": "<= 32 (topbar / favicon)",
+    "sealVisiblePx": ">=128 clear; fades out below 64; omitted in compact",
+    "darkSurfaceEdge": "#4A463D / 2.2 px on dark surface only",
+    "finish": "应用图标允许 C+ 烟熏磨砂玻璃、自然投影与纸面盲压印；禁止红 / 金 / 发光 / 夸张渐变与塑料按钮般的高光。",
     "forbidden": [
       "red seal / 暖红封签",
-      "gradient",
-      "glow",
-      "shadow",
-      "removing the emerging sheet on app icon"
+      "gold / 烫金",
+      "neon glow",
+      "opaque plastic button look",
+      "removing the emerging sheet on app icon",
+      "replacing keyhole with plain round hole",
+      "custom v8/v9 wordmark"
     ]
   },
   "typography": {
