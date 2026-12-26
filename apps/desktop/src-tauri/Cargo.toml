@@ -17,5 +17,9 @@ tauri-build = { workspace = true }
 [dependencies]
 opakt-bridge = { path = "../../../crates/opakt-bridge" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

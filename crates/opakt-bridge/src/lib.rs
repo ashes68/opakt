@@ -20,6 +20,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
+pub mod changelog;
+
 pub const BRIDGE_API_VERSION: &str = "p0c-v1";
 pub const PRODUCT_NAME: &str = "Opakt";
 pub const PHASE_NAME: &str = "P0-C";

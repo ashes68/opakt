@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/ashes68/opakt/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/ashes68/opakt/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/ashes68/opakt/releases.atom"/>
+  <title>Release notes from opakt</title>
+  <updated>2026-12-25T16:32:47Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/1511532711/v0.1.0-preview.2</id>
+    <updated>2026-12-25T16:33:01Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/ashes68/opakt/releases/tag/v0.1.0-preview.2"/>
+    <title>Opakt v0.1.0-preview.2（预览版）</title>
+    <content type="html">&lt;h2&gt;Opakt v0.1.0-preview.2 预览版&lt;/h2&gt;
+&lt;p&gt;这一版补齐了「新建压缩包」功能，打包规则与 Pakt 对齐，现在 Opakt 支持完整的 .pakt 查看、新建打包、口令加密、整档校验和解压流程。&lt;/p&gt;
+&lt;h3&gt;新功能与改进&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;新建压缩包&lt;/strong&gt;：顶栏点击「新建压缩包…」，可同时添加多个文件和文件夹一起打包（自动去重、可单项移除），原始文件不会被修改。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;压缩与加密选项&lt;/strong&gt;：默认自动使用 PaktLZ 快速压缩，也可选 PaktLZ、Zstandard、XZ 或仅存储；支持逐块竞争编码（compete）、共享字典训练（未触发会自动回退并在报告说明）、口令加密，以及 Reed-Solomon 纠错保护（FEC，可选 16:2 或 4:2）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;安全不覆盖、不留半截文件&lt;/strong&gt;：绝不覆盖已有同名文件；打包先写独立临时文件，完整写入后才生成正式文件，中途取消或失败都会自动清理临时文件、不留下坏包。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;实时进度与取消&lt;/strong&gt;：打包过程显示实时字节进度条，随时可以取消。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;打包报告与一键打开&lt;/strong&gt;：完成后展示原始大小、压缩包大小、缩小比例、压缩方式、加密方式与 Merkle 根，可一键「在列表中打开此压缩包」进行查看和整档校验。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;界面细节优化&lt;/strong&gt;：对话框底部按钮吸底常驻，手机上也能始终直接点按；优化了打包报告的展开高度。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;下载说明&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;安装版（推荐）&lt;/strong&gt;：&lt;code&gt;Opakt_0.1.0-preview.2_x64-setup.exe&lt;/code&gt; —— 双击安装，支持中文界面，安装到当前用户目录，无需管理员权限。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;免安装便携版&lt;/strong&gt;：&lt;code&gt;Opakt_0.1.0-preview.2_x64-portable.zip&lt;/code&gt; —— 解压后双击 &lt;code&gt;Opakt.exe&lt;/code&gt; 即可运行。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;测试用示例归档&lt;/strong&gt;：&lt;code&gt;sample-plain.pakt&lt;/code&gt;（明文，直接打开）与 &lt;code&gt;sample-encrypted.pakt&lt;/code&gt;（口令为 &lt;code&gt;p0a-demo-pass&lt;/code&gt;）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;SHA256 校验值&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;文件&lt;/th&gt;
+&lt;th&gt;SHA256&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;Opakt_0.1.0-preview.2_x64-setup.exe&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;65228C916B88418085DF39231214C9C0AF4E0E18F969616AF0D6E70222DAA859&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;Opakt_0.1.0-preview.2_x64-portable.zip&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;2593E426FF04C3320866A6D07CA3E64EDB29A4066139CAD9FB4EB9ED35BB4994&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;运行环境与注意事项&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;需要微软官方 &lt;strong&gt;WebView2 运行时&lt;/strong&gt;（Windows 11 和大多数 Windows 10 已自带）。请勿使用第三方「精简版 / 魔改版」WebView2，否则可能出现启动黑屏或卡顿；如遇到问题请从微软官网下载安装 Evergreen 独立安装包。&lt;/li&gt;
+&lt;li&gt;预览版未购买代码签名证书，首次启动若出现 SmartScreen 蓝色提示，点击「更多信息」→「仍要运行」即可。&lt;/li&gt;
+&lt;li&gt;当前仅支持 &lt;code&gt;.pakt&lt;/code&gt; 格式，不支持 ZIP / 7z / RAR。新建的压缩包暂&lt;strong&gt;不附带签名块&lt;/strong&gt;，也未开放收件人公钥加密与签名密钥选择。&lt;/li&gt;
+&lt;li&gt;开启 FEC 需要数据量至少凑满一个完整条带；文件太小开启会被 Pakt 拒绝（提示参数错误 &lt;code&gt;E_ARG&lt;/code&gt;），关闭 FEC 或选 4:2 档即可。&lt;/li&gt;
+&lt;li&gt;本次仅发布 Windows 10/11 x64 版本。预览版仍在早期开发阶段，用于重要数据备份时请自行保留原始副本。&lt;/li&gt;
+&lt;/ul&gt;</content>
+    <author>
+      <name>ashes68</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/129489108?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1511532711/v0.1.0-preview.1</id>
+    <updated>2026-12-25T15:39:35Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/ashes68/opakt/releases/tag/v0.1.0-preview.1"/>
+    <title>Opakt v0.1.0-preview.1（Windows 预览版）</title>
+    <content type="html">&lt;h2&gt;Opakt v0.1.0-preview.1（Windows 预览版）&lt;/h2&gt;
+&lt;p&gt;这是 &lt;strong&gt;Opakt 的第一个公开预览版本&lt;/strong&gt;，提供 Windows x64 安装包与免安装便携版。Opakt 是基于开源归档格式 &lt;strong&gt;Pakt&lt;/strong&gt; 的本地离线归档工具，目前支持查看 &lt;code&gt;.pakt&lt;/code&gt; 归档内容、整档完整性校验、全部或勾选文件解压，解压过程带实时进度条并支持随时取消。&lt;/p&gt;
+&lt;h3&gt;下载哪个？&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;文件&lt;/th&gt;
+&lt;th&gt;说明&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;&lt;code&gt;Opakt_0.1.0-preview.1_x64-setup.exe&lt;/code&gt;&lt;/strong&gt;（2.54 MB，推荐）&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;安装版&lt;/strong&gt;：双击运行简体中文安装向导，默认安装到当前用户目录，&lt;strong&gt;不需要管理员权限&lt;/strong&gt;，自动创建开始菜单和桌面快捷方式，可在「设置 → 应用」中正常卸载&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;&lt;code&gt;Opakt_0.1.0-preview.1_x64-portable.zip&lt;/code&gt;&lt;/strong&gt;（3.53 MB）&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;免安装便携版&lt;/strong&gt;：解压 zip 后双击 &lt;code&gt;Opakt.exe&lt;/code&gt; 直接运行（压缩包内附中文使用说明），不写注册表，方便放 U 盘随身携带&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;sample-plain.pakt&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;附赠明文测试归档：下载软件后可直接打开体验列表浏览、搜索、整档校验和解压&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;sample-encrypted.pakt&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;附赠口令加密测试归档：在左侧口令框输入 &lt;strong&gt;&lt;code&gt;p0a-demo-pass&lt;/code&gt;&lt;/strong&gt; 即可解锁，测试加密归档解锁与解压&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3&gt;安装前请先看这两点&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;WebView2 运行时依赖&lt;/strong&gt;：Opakt 依赖微软官方 Edge WebView2 运行时（Win11 和多数 Win10 已预装）。安装包会在缺失时引导下载安装。&lt;strong&gt;如果你用过第三方「精简版 / 魔改版 WebView2」或精简系统删掉了 WebView2，请先卸载第三方修改版，安装微软官方原版运行时&lt;/strong&gt;（&lt;a href=&quot;https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/&quot; rel=&quot;nofollow&quot;&gt;微软官方下载页&lt;/a&gt;，下载 &lt;em&gt;Evergreen Standalone Installer (x64)&lt;/em&gt;），否则可能出现窗口卡死或黑屏。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;SmartScreen 提示&lt;/strong&gt;：预览版未使用商业代码签名证书，首次运行如弹出蓝色「Windows 已保护你的电脑」，点击 &lt;strong&gt;「更多信息」→「仍要运行」&lt;/strong&gt; 即可。可在 PowerShell 运行 &lt;code&gt;Get-FileHash 下载的文件路径&lt;/code&gt; 与下方 SHA256 核对一致性，或按仓库 README 自行编译。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h3&gt;本版包含的功能&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;浏览 &lt;code&gt;.pakt&lt;/code&gt; 归档目录、按路径筛选文件，显示大小、权限和修改时间。&lt;/li&gt;
+&lt;li&gt;支持明文与口令加密的 &lt;code&gt;.pakt&lt;/code&gt; 归档解锁；口令不保存、不上传。&lt;/li&gt;
+&lt;li&gt;「整档校验」验证全部数据块与 Merkle 根完整性；支持口令解锁后校验。&lt;/li&gt;
+&lt;li&gt;「全部提取…」（写入前先做整档校验）与勾选部分文件的「提取所选…」。&lt;/li&gt;
+&lt;li&gt;实时进度条与「取消」按钮：取消前已解压完成的文件保留，未写完的临时文件自动清理；目标已有同名文件绝不覆盖。&lt;/li&gt;
+&lt;li&gt;自动/手动三档主题（跟随系统 / 浅色 / 深色），原生窗口标题栏同步换色；窗口与视口自适应布局，虚拟机或无硬件加速环境下自动切换精简视觉效果以保持流畅。&lt;/li&gt;
+&lt;li&gt;纯本地离线运行，无广告、无遥测上报、不上传文件。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;当前预览版限制&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;只支持 &lt;code&gt;.pakt&lt;/code&gt; 格式&lt;/strong&gt;，暂不支持 ZIP / 7z / RAR，也&lt;strong&gt;暂不支持新建压缩包&lt;/strong&gt;（打包写入在后续版本规划中）。&lt;/li&gt;
+&lt;li&gt;本版本仅提供 &lt;strong&gt;Windows 10/11 x64&lt;/strong&gt; 二进制；macOS、Linux、Android、iOS 尚未发布可安装包。&lt;/li&gt;
+&lt;li&gt;预览版处于早期测试阶段，处理重要文件时请自行保留原始副本。问题反馈欢迎提交到 &lt;a href=&quot;https://github.com/ashes68/opakt/issues&quot;&gt;Issues&lt;/a&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;SHA256 校验值&lt;/h3&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;文件&lt;/th&gt;
+&lt;th&gt;大小（字节）&lt;/th&gt;
+&lt;th&gt;SHA256&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;Opakt_0.1.0-preview.1_x64-setup.exe&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;2661509&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;74ff49a59d5677c05ab5da861a394b5fd0a78f7683b629923cac38719852c790&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;Opakt_0.1.0-preview.1_x64-portable.zip&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;3701370&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;8a6f128cc9679f54448392f40c842955ea7265decb7ec109c91338434e2e6aaa&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;sample-plain.pakt&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;13471&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;7539bd9055ec26bd4e249e1742dd29335fffef18f64c7313f581f4e7ee6afbd4&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;sample-encrypted.pakt&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;13522&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;93e28977a86a2cc04e72d31c914bb28822888991dae87865ba5a3bf51867d366&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;hr&gt;
+&lt;p&gt;底层压缩与加密核心由开源项目 &lt;strong&gt;&lt;a href=&quot;https://github.com/ashes68/pakt&quot;&gt;Pakt&lt;/a&gt;&lt;/strong&gt;（&lt;code&gt;pakt-engine = 0.0.0-preview.2&lt;/code&gt;）提供。本软件源码以 MIT OR Apache-2.0 双许可证开源。&lt;/p&gt;</content>
+    <author>
+      <name>ashes68</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/129489108?s=60&amp;v=4"/>
+  </entry>
+</feed>

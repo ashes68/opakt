@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>Opakt</title>
+    <!-- 首屏关键兜底：即使 dev server 冷启动 CSS 响应较慢，.hidden 弹窗也绝不裸奔，窗口底色不闪白 -->
+    <style>
+      html, body { margin: 0; background: #ebe8e1; }
+      @media (prefers-color-scheme: dark) {
+        html, body { background: #131514; }
+      }
+      .hidden { display: none !important; }
+    </style>
+    <!-- 原生阻塞样式表：确保浏览器首屏绘制前 CSS 已加载（dev 下不能用 JS import 异步注入，否则出现裸 HTML 闪烁） -->
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="app">
@@ -18,7 +28,7 @@
             </svg>
           </div>
           <div class="brand-name">Opakt</div>
-          <span class="version-badge" title="Opakt v0.1.0-preview.2">预览版</span>
+          <button id="version-badge-btn" class="version-badge" type="button" title="Opakt v0.1.0-preview.2 · 点击查看版本与更新日志">v0.1.0-preview.2</button>
         </div>
 
         <div class="topbar-actions">
@@ -77,11 +87,47 @@
                 </button>
               </div>
             </div>
+
+            <button
+              id="settings-open-btn"
+              class="icon-btn"
+              type="button"
+              title="设置：文件默认打开方式与网络源"
+              aria-label="打开设置"
+              aria-haspopup="dialog"
+              aria-controls="settings-modal"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3.1" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 8.92 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.32 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
           </div>
 
           <div class="topbar-buttons">
             <button id="pack-open-btn" class="btn" type="button" title="新建一个 .pakt 压缩包">新建压缩包…</button>
             <button id="pick-btn" class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
+          </div>
+          <div class="window-controls" role="group" aria-label="窗口控制">
+            <button id="win-min-btn" class="win-btn" type="button" aria-label="最小化" title="最小化">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button id="win-max-btn" class="win-btn" type="button" aria-label="最大化" title="最大化">
+              <svg class="win-icon-maximize" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <rect x="3.5" y="3.5" width="9" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.25" />
+              </svg>
+              <svg class="win-icon-restore hidden" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <rect x="3" y="5.5" width="7.5" height="7.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2" />
+                <path d="M5.5 5.5V4.2c0-.7.5-1.2 1.2-1.2h5.1c.7 0 1.2.5 1.2 1.2v5.1c0 .7-.5 1.2-1.2 1.2h-1.3" fill="none" stroke="currentColor" stroke-width="1.2" />
+              </svg>
+            </button>
+            <button id="win-close-btn" class="win-btn win-btn-close" type="button" aria-label="关闭" title="关闭">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+            </button>
           </div>
         </div>
       </header>
@@ -353,7 +399,11 @@
 
       <footer class="statusbar">
         <span class="status-left">PAKT-1</span>
-        <span class="status-right">v0.1.0-preview.2</span>
+        <span class="status-right">
+          <button id="status-about-btn" class="status-link" type="button" title="关于 Opakt · 检查更新" aria-haspopup="dialog" aria-controls="about-modal">关于</button>
+          <span class="status-sep" aria-hidden="true">·</span>
+          <button id="status-changelog-btn" class="status-link" type="button" title="当前版本 v0.1.0-preview.2，点击查看更新日志">更新日志 · v0.1.0-preview.2</button>
+        </span>
       </footer>
     </div>
 
@@ -465,6 +515,237 @@
       </div>
     </div>
 
+    <div id="changelog-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="changelog-modal-title">
+      <div class="modal-card changelog-card">
+        <div class="changelog-head">
+          <div class="changelog-head-main">
+            <h2 id="changelog-modal-title" class="changelog-title">版本与更新日志</h2>
+            <div class="changelog-subbar">
+              <span id="changelog-current-version" class="changelog-current-version">当前 v0.1.0-preview.2</span>
+              <span id="changelog-source-badge" class="changelog-source-badge" data-source="bundled">随包内置</span>
+              <span id="changelog-channel-text" class="changelog-channel-text">编译进程序的离线快照</span>
+            </div>
+          </div>
+          <button id="changelog-close-btn" class="icon-btn" type="button" aria-label="关闭更新日志" title="关闭（Esc）">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="changelog-notice" class="changelog-notice hidden" data-kind="info" role="status" aria-live="polite"></div>
+
+        <div id="changelog-update-banner" class="changelog-update-banner hidden">
+          <span id="changelog-update-banner-text" class="changelog-update-banner-text"></span>
+          <button id="changelog-view-latest-btn" class="btn btn-small" type="button">查看最新版</button>
+        </div>
+
+        <div class="changelog-body">
+          <div id="changelog-nav-list" class="changelog-sidebar" role="listbox" aria-label="版本列表"></div>
+          <div id="changelog-detail" class="changelog-detail" aria-live="off"></div>
+        </div>
+
+        <div class="changelog-foot">
+          <span class="changelog-foot-note">
+            <span class="changelog-foot-note-full">仅在点击「联网同步」时访问 GitHub；不自动联网，不上传任何数据。</span>
+            <span class="changelog-foot-note-short">不自动联网 · 不上传数据</span>
+          </span>
+          <div class="changelog-foot-btns">
+            <button id="changelog-clear-cache-btn" class="btn btn-small hidden" type="button">清除本地缓存</button>
+            <button id="changelog-github-btn" class="btn" type="button">GitHub 发布页</button>
+            <button id="changelog-sync-btn" class="btn btn-primary" type="button">联网同步</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-card settings-card">
+        <div class="modal-head">
+          <h2 id="settings-modal-title" class="modal-title">设置</h2>
+          <button id="settings-close-btn" class="icon-btn modal-close" type="button" aria-label="关闭设置" title="关闭（Esc）">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+            </svg>
+          </button>
+        </div>
+
+        <section class="pref-section" aria-labelledby="assoc-section-title">
+          <div class="pref-section-head">
+            <h3 id="assoc-section-title" class="pref-section-title">文件默认打开方式</h3>
+            <span class="pref-tag">仅当前用户 · 免管理员权限</span>
+          </div>
+          <p class="pref-desc">
+            仅修改当前用户（HKCU）的文件关联，不写入受系统保护的 UserChoice 哈希项。每次操作后都会核对系统实际关联结果。
+          </p>
+
+          <div class="assoc-card">
+            <div class="assoc-row-main">
+              <div class="assoc-ext-info">
+                <span class="assoc-ext-name">.pakt</span>
+                <span class="assoc-ext-label">Pakt 自包含归档（当前支持）</span>
+              </div>
+              <span id="assoc-pakt-badge" class="pref-badge" data-tone="neutral">正在读取…</span>
+            </div>
+            <p id="assoc-pakt-detail" class="assoc-detail">正在查询系统当前默认程序…</p>
+
+            <div class="assoc-actions">
+              <button id="assoc-set-default-btn" class="btn btn-small btn-primary" type="button">设为默认</button>
+              <button id="assoc-remove-default-btn" class="btn btn-small" type="button">恢复默认</button>
+              <button id="assoc-system-choice-btn" class="btn btn-small" type="button" title="调用 Windows 系统默认打开方式选择窗口">系统选择窗口…</button>
+              <button id="assoc-ms-settings-btn" class="btn btn-small btn-ghost" type="button" title="打开 Windows 设置中的「默认应用」页面（Windows 10/11 通用兜底）">默认应用页</button>
+            </div>
+
+            <label class="assoc-check-row" for="assoc-openwith-check">
+              <input id="assoc-openwith-check" type="checkbox" />
+              <span>在右键菜单「打开方式」列表中包含 Opakt</span>
+            </label>
+          </div>
+
+          <div id="assoc-feedback" class="pref-feedback hidden" data-kind="info" role="status" aria-live="polite"></div>
+
+          <div class="assoc-planned-block">
+            <div class="assoc-planned-head">其他格式（多格式读取支持开发中，暂不可设为默认）</div>
+            <div id="assoc-planned-list" class="assoc-planned-list"></div>
+          </div>
+        </section>
+
+        <section class="pref-section" aria-labelledby="network-section-title">
+          <div class="pref-section-head">
+            <h3 id="network-section-title" class="pref-section-title">网络与更新源</h3>
+            <span class="pref-tag">仅手动联网</span>
+          </div>
+          <p class="pref-desc">
+            同时作用于「更新日志 → 联网同步」与「关于 → 检查更新」。程序不会后台自动联网，只有点击同步/检查按钮时才发起请求。
+          </p>
+
+          <div class="net-options" role="radiogroup" aria-label="更新网络源策略">
+            <label class="net-option" data-mode="auto">
+              <input type="radio" name="network-mode" value="auto" id="net-mode-auto" />
+              <span class="net-option-body">
+                <span class="net-option-title">自动选择（推荐）</span>
+                <span class="net-option-desc">优先 GitHub 官方接口，超时、连接重置或限流时自动切换国内加速镜像与公开网页源。</span>
+              </span>
+            </label>
+            <label class="net-option" data-mode="mirror">
+              <input type="radio" name="network-mode" value="mirror" id="net-mode-mirror" />
+              <span class="net-option-body">
+                <span class="net-option-title">加速镜像优先</span>
+                <span class="net-option-desc">优先经国内加速镜像访问，镜像不可用时回退官方源。适合 GitHub 直连困难或经常被重置的网络。</span>
+              </span>
+            </label>
+            <label class="net-option" data-mode="official">
+              <input type="radio" name="network-mode" value="official" id="net-mode-official" />
+              <span class="net-option-body">
+                <span class="net-option-title">仅 GitHub 官方直连</span>
+                <span class="net-option-desc">只访问 github.com 与 api.github.com，不使用第三方镜像。适合已开启代理或 VPN 的环境。</span>
+              </span>
+            </label>
+          </div>
+
+          <p class="pref-privacy-note">
+            加速镜像为公共服务 <code>gh-proxy.com</code>（仅转发公开的版本接口与发布页请求，不接触你的本地文件、归档内容或口令）。
+            当前生效策略：<strong id="net-mode-current-label">自动选择</strong>。
+          </p>
+          <div id="net-mode-feedback" class="pref-feedback hidden" data-kind="info" role="status" aria-live="polite"></div>
+        </section>
+      </div>
+    </div>
+
+    <div id="about-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
+      <div class="modal-card about-card">
+        <div class="modal-head">
+          <h2 id="about-modal-title" class="modal-title">关于 Opakt</h2>
+          <button id="about-close-btn" class="icon-btn modal-close" type="button" aria-label="关闭关于窗口" title="关闭（Esc）">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Logo 独立容器：后续更换正式 Logo 只需替换 #about-logo-slot 内的资源或节点 -->
+        <div class="about-hero">
+          <div id="about-logo-slot" class="about-logo-slot">
+            <img src="/opakt-logo.svg" alt="Opakt Logo" width="64" height="64" draggable="false" />
+          </div>
+          <div class="about-hero-info">
+            <div class="about-name-row">
+              <span class="about-app-name">Opakt</span>
+              <span id="about-version-badge" class="about-version-badge">v…</span>
+            </div>
+            <div class="about-slogan">不止打包，还是一份约定</div>
+            <div class="about-slogan-en">A pack with a pact.</div>
+          </div>
+        </div>
+
+        <section class="about-box" aria-labelledby="about-update-title">
+          <div class="pref-section-head">
+            <h3 id="about-update-title" class="pref-section-title">版本与更新</h3>
+            <span id="about-update-badge" class="pref-badge" data-tone="neutral">未检查</span>
+          </div>
+
+          <div class="about-version-grid">
+            <div class="about-version-cell">
+              <span class="about-version-key">当前版本</span>
+              <strong id="about-current-version" class="about-version-val">…</strong>
+            </div>
+            <div class="about-version-cell">
+              <span class="about-version-key">线上最新版本</span>
+              <strong id="about-latest-version" class="about-version-val">尚未联网核对</strong>
+            </div>
+          </div>
+
+          <p id="about-update-source" class="about-update-source">仅在点击「检查更新」时联网（含预览版与正式版，不含草稿）。</p>
+
+          <div id="about-update-notice" class="pref-feedback hidden" data-kind="info" role="status" aria-live="polite"></div>
+
+          <div id="about-new-release-box" class="about-new-release hidden">
+            <div class="about-new-head">
+              <strong id="about-new-tag" class="about-new-tag"></strong>
+              <span id="about-new-kind" class="pref-badge" data-tone="accent">预览版</span>
+              <span id="about-new-date" class="about-new-date"></span>
+            </div>
+            <p id="about-new-summary" class="about-new-summary"></p>
+          </div>
+
+          <div class="about-actions">
+            <button id="about-check-update-btn" class="btn btn-primary" type="button">检查更新</button>
+            <button id="about-open-release-btn" class="btn" type="button" title="在默认浏览器打开 GitHub 官方发布页">GitHub 发布页</button>
+            <button id="about-open-mirror-btn" class="btn" type="button" title="通过加速镜像 gh-proxy.com 打开发布页，适合国内直连 GitHub 缓慢的环境">加速打开发布页</button>
+          </div>
+          <p id="about-net-hint" class="pref-privacy-note">下载安装包不经过第三方中转时，可优先用官方发布页；直连慢时再点「加速打开发布页」。</p>
+        </section>
+
+        <section class="about-box" aria-labelledby="about-info-title">
+          <div class="pref-section-head">
+            <h3 id="about-info-title" class="pref-section-title">关于本程序</h3>
+          </div>
+          <dl class="about-meta-list">
+            <div class="about-meta-row">
+              <dt>归档格式</dt>
+              <dd>PAKT-1（高安全加密、完整性校验与自愈条带）</dd>
+            </div>
+            <div class="about-meta-row">
+              <dt>当前支持</dt>
+              <dd>读取与打包 .pakt；ZIP / 7z / RAR 等多格式支持开发中</dd>
+            </div>
+            <div class="about-meta-row">
+              <dt>接口 / 内核</dt>
+              <dd><span id="about-api-version">p0c-v1</span> · pakt-engine 0.0.0-preview.2</dd>
+            </div>
+            <div class="about-meta-row">
+              <dt>开源许可</dt>
+              <dd>MIT OR Apache-2.0</dd>
+            </div>
+          </dl>
+          <div class="about-links">
+            <button id="about-open-changelog-btn" class="status-link" type="button">查看更新日志</button>
+            <span class="status-sep" aria-hidden="true">·</span>
+            <button id="about-open-repo-btn" class="status-link" type="button">GitHub 仓库主页</button>
+          </div>
+        </section>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

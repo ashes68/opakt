@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import "./style.css";
+import { setupChangelog } from "./changelog";
+import { setupWindowControls } from "./window-chrome";
+import { setupSettingsAndAbout } from "./settings-about";
+// 样式表由 index.html <head> 中的 <link rel="stylesheet" href="/src/style.css"> 阻塞加载，避免 FOUC。
 
 type FormatCapability = {
   id: string;
@@ -2495,6 +2498,7 @@ function attachEvents(): void {
 attachEvents();
 render();
 void loadCapabilities();
+void setupChangelog();
 operationListenerReady = setupOperationListener().catch((raw) => {
   operationEventsAvailable = false;
   setError({
@@ -2866,7 +2870,70 @@ function setupTruncationTitles(): void {
   schedule();
 }
 
+function setupExternalArchiveOpen(): void {
+  const queue: Selection[] = [];
+  let draining = false;
+
+  const drain = async (): Promise<void> => {
+    if (draining) {
+      return;
+    }
+    draining = true;
+    try {
+      while (queue.length > 0) {
+        // Busy safety: never interrupt an in-progress pack/extract/verify operation.
+        // Wait briefly (up to 30s) for it to settle, otherwise leave work undisturbed.
+        let waited = 0;
+        while (state.busy !== null && waited < 30_000) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 400));
+          waited += 400;
+        }
+        if (state.busy !== null) {
+          queue.length = 0;
+          setError({
+            code: "BRIDGE_UNAVAILABLE",
+            paktCode: null,
+            paktName: null,
+            message: "当前有归档操作正在进行，外部请求打开的 .pakt 文件暂未载入。请待当前操作完成后重试。",
+          });
+          render();
+          break;
+        }
+        const next = queue.shift();
+        if (next) {
+          await loadSelectionIntoWorkspace(next);
+        }
+      }
+    } finally {
+      draining = false;
+    }
+  };
+
+  const enqueue = (selection: Selection | null): void => {
+    if (!selection || typeof selection.selectionId !== "string") {
+      return;
+    }
+    // Keep queue bounded (only most recent external open requests matter).
+    if (queue.length >= 4) {
+      queue.shift();
+    }
+    queue.push(selection);
+    void drain();
+  };
+
+  void invoke<Selection | null>("opakt_take_startup_selection")
+    .then((selection) => enqueue(selection))
+    .catch(() => undefined);
+
+  void listen<Selection>("opakt-open-file", (event) => {
+    enqueue(event.payload ?? null);
+  }).catch(() => undefined);
+}
+
+setupWindowControls();
 setupVisualTheme();
 setupEffectsMode();
 setupPointerLumen();
 setupTruncationTitles();
+setupSettingsAndAbout();
+setupExternalArchiveOpen();

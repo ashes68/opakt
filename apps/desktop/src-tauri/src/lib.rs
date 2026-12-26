@@ -1,18 +1,43 @@
+use opakt_bridge::changelog::{
+    validate_external_https_url, ChangelogService, ChangelogSnapshotDto,
+};
 use opakt_bridge::{
     BridgeError, CapabilitiesDto, DestinationDto, ExtractArchiveDto, ExtractFailureDto,
     OpaktService, OpenArchiveDto, OperationEventDto, PackArchiveDto, PackOptionsDto, PackOutputDto,
     PackSourceDto, ProbeArchiveDto, SelectionDto, VerifyArchiveDto, OPERATION_EVENT_NAME,
 };
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+
+mod changelog_http;
+mod file_assoc;
+mod file_open;
+mod settings;
+mod window_chrome;
+
+/// Independent state holder for release notes (kept separate from `AppState` so archive state stays untouched).
+pub struct ChangelogState(pub Arc<ChangelogService>);
+
+/// Persisted desktop settings (network routing mode).
+pub struct SettingsState(pub Arc<settings::SettingsStore>);
+
+/// Startup command-line `.pakt` path awaiting one-shot consumption by frontend.
+pub struct PendingOpenState(Mutex<Option<PathBuf>>);
 
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Default)]
 pub struct AppState {
     service: Arc<OpaktService>,
+}
+
+impl AppState {
+    pub(crate) fn service_arc(&self) -> Arc<OpaktService> {
+        self.service.clone()
+    }
 }
 
 struct ThrottleState {
@@ -414,16 +439,248 @@ fn opakt_set_theme(preference: String, window: tauri::WebviewWindow) -> Result<(
     Ok(())
 }
 
+fn external_open_error(message: &str) -> BridgeError {
+    BridgeError {
+        code: "OPEN_EXTERNAL_FAILED".to_string(),
+        pakt_code: None,
+        pakt_name: None,
+        message: message.to_string(),
+    }
+}
+
+/// Current app version as reported by `tauri.conf.json` (single source of truth).
+#[tauri::command]
+fn opakt_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Read release notes strictly locally (bundled CHANGELOG.md + local cache). Never touches network.
+#[tauri::command]
+fn opakt_changelog_local(state: State<'_, ChangelogState>) -> ChangelogSnapshotDto {
+    state.0.local_snapshot()
+}
+
+/// User-triggered online sync from GitHub Releases (honors network mode, mirror & Atom fallbacks).
+#[tauri::command]
+async fn opakt_changelog_sync(
+    app: AppHandle,
+    state: State<'_, ChangelogState>,
+    settings_state: State<'_, SettingsState>,
+) -> Result<ChangelogSnapshotDto, BridgeError> {
+    let service = state.0.clone();
+    let mode = settings_state.0.network_mode();
+    let fetcher = changelog_http::AdaptiveChangelogFetcher::new(
+        &app.package_info().version.to_string(),
+        mode,
+    );
+    tauri::async_runtime::spawn_blocking(move || Ok(service.sync_online(&fetcher)))
+        .await
+        .map_err(|_| BridgeError::internal())?
+}
+
+/// Current desktop settings (local only, never touches network).
+#[tauri::command]
+fn opakt_get_settings(settings_state: State<'_, SettingsState>) -> settings::AppSettings {
+    settings_state.0.snapshot()
+}
+
+/// Update and persist the GitHub network routing mode used by both update checks
+/// and the changelog modal sync.
+#[tauri::command]
+fn opakt_save_network_mode(
+    mode: String,
+    settings_state: State<'_, SettingsState>,
+) -> Result<settings::AppSettings, BridgeError> {
+    let parsed = settings::NetworkMode::parse(&mode).ok_or_else(BridgeError::invalid_request)?;
+    settings_state
+        .0
+        .set_network_mode(parsed)
+        .map_err(|_| BridgeError::io_error())
+}
+
+#[tauri::command]
+fn opakt_file_assoc_overview() -> file_assoc::FileAssocOverviewDto {
+    file_assoc::query_overview()
+}
+
+#[tauri::command]
+async fn opakt_file_assoc_set_default(
+    ext: String,
+) -> Result<file_assoc::FileAssocActionDto, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || file_assoc::set_default(&ext))
+        .await
+        .map_err(|_| BridgeError::internal())?
+}
+
+#[tauri::command]
+async fn opakt_file_assoc_remove_default(
+    ext: String,
+) -> Result<file_assoc::FileAssocActionDto, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || file_assoc::remove_default(&ext))
+        .await
+        .map_err(|_| BridgeError::internal())?
+}
+
+#[tauri::command]
+async fn opakt_file_assoc_set_open_with(
+    ext: String,
+    enabled: bool,
+) -> Result<file_assoc::FileAssocActionDto, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || file_assoc::set_open_with(&ext, enabled))
+        .await
+        .map_err(|_| BridgeError::internal())?
+}
+
+/// Open native Windows "Open with" dialog so Windows itself writes UserChoice.
+#[tauri::command]
+async fn opakt_file_assoc_open_user_choice(
+    app: AppHandle,
+    ext: String,
+    window: tauri::WebviewWindow,
+) -> Result<file_assoc::FileAssocActionDto, BridgeError> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| BridgeError::io_error())?;
+    let owner_hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    // Run the modal shell dialog on the main UI thread and await reply without blocking it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ext_for_main = ext.clone();
+    app.run_on_main_thread(move || {
+        let res =
+            file_assoc::open_system_openwith_dialog(&ext_for_main, &app_data, None, owner_hwnd);
+        let _ = tx.send(res);
+    })
+    .map_err(|_| BridgeError::internal())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|_| BridgeError::internal())
+            .and_then(|r| r)
+    })
+    .await
+    .map_err(|_| BridgeError::internal())?
+}
+
+#[tauri::command]
+fn opakt_open_system_default_apps() -> Result<(), BridgeError> {
+    file_assoc::open_system_default_apps_settings().map_err(|_| {
+        external_open_error("无法打开系统设置页，请手动进入 Windows 设置 → 应用 → 默认应用。")
+    })
+}
+
+/// Consume startup command-line `.pakt` once, returning an opaque backend selection.
+#[tauri::command]
+fn opakt_take_startup_selection(
+    state: State<'_, AppState>,
+    pending: State<'_, PendingOpenState>,
+) -> Result<Option<SelectionDto>, BridgeError> {
+    let path = pending
+        .0
+        .lock()
+        .map_err(|_| BridgeError::internal())?
+        .take();
+    match path {
+        Some(p) => state.service_arc().register_selection(p).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Remove local cached release notes; falls back to the bundled snapshot immediately.
+#[tauri::command]
+fn opakt_changelog_clear_cache(
+    state: State<'_, ChangelogState>,
+) -> Result<ChangelogSnapshotDto, BridgeError> {
+    Ok(state.0.clear_cache())
+}
+
+/// Open an external https:// link in the system browser after strict validation.
+#[tauri::command]
+fn opakt_open_external_https(url: String) -> Result<(), BridgeError> {
+    let validated = validate_external_https_url(&url)?;
+    changelog_http::open_validated_https_in_browser(&validated)
+        .map_err(|_| external_open_error("无法打开系统默认浏览器，请手动访问 GitHub 发布页。"))
+}
+
+fn release_page_url(base: &str, tag: Option<String>) -> Result<String, BridgeError> {
+    match tag {
+        None => Ok(base.to_string()),
+        Some(t) => {
+            let t = t.trim();
+            if t.is_empty()
+                || t.len() > 80
+                || t == "."
+                || t == ".."
+                || !t
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+            {
+                return Err(BridgeError::invalid_request());
+            }
+            Ok(format!("{base}/tag/{t}"))
+        }
+    }
+}
+
+/// Open the project's GitHub Releases page (or a specific validated release tag).
+#[tauri::command]
+fn opakt_open_release_page(tag: Option<String>) -> Result<(), BridgeError> {
+    let url = release_page_url("https://github.com/ashes68/opakt/releases", tag)?;
+    let validated = validate_external_https_url(&url)?;
+    changelog_http::open_validated_https_in_browser(&validated)
+        .map_err(|_| external_open_error("无法打开系统默认浏览器，请手动访问 GitHub 发布页。"))
+}
+
+/// Fallback for users whose browser/network cannot reach github.com directly:
+/// open the official releases page through the fixed measured mirror prefix.
+/// Never accepts a base URL from frontend — mirror host is hardcoded.
+#[tauri::command]
+fn opakt_open_release_mirror_page(tag: Option<String>) -> Result<(), BridgeError> {
+    let url = release_page_url(
+        "https://gh-proxy.com/https://github.com/ashes68/opakt/releases",
+        tag,
+    )?;
+    changelog_http::open_validated_https_in_browser(&url)
+        .map_err(|_| external_open_error("无法打开系统默认浏览器，请手动访问加速发布页。"))
+}
+
+fn build_changelog_service(app_data_dir: PathBuf, version: String) -> ChangelogService {
+    let bundled: &'static str = include_str!("../../../../CHANGELOG.md");
+    ChangelogService::new(app_data_dir.join("changelog"), version, bundled)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> tauri::Result<()> {
+    // Handle double-click / command-line `.pakt` opening.
+    // If another instance of this exact binary is already running, forward the
+    // file path to it and exit without spinning up a duplicate WebView2.
+    let startup_pakt = file_open::find_pakt_arg(std::env::args_os());
+    #[cfg(target_os = "windows")]
+    if file_open::acquire_or_forward_second_instance(startup_pakt.as_deref()) {
+        return Ok(());
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(PendingOpenState(Mutex::new(startup_pakt)))
         .setup(|app| {
+            let version = app.package_info().version.to_string();
+            let app_data = app.path().app_data_dir()?;
+            app.manage(ChangelogState(Arc::new(build_changelog_service(
+                app_data.clone(),
+                version,
+            ))));
+            app.manage(SettingsState(Arc::new(settings::SettingsStore::load(
+                &app_data,
+            ))));
             #[cfg(desktop)]
             if let Some(window) = app.get_webview_window("main") {
                 let is_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
                 let _ = window.set_background_color(Some(surface_background_color(is_dark)));
+                let _ = window.set_decorations(false);
+                if let Err(err) = window_chrome::setup_main_window(&window) {
+                    eprintln!("[window-chrome] setup failed: {err}");
+                }
             }
             Ok(())
         })
@@ -440,7 +697,28 @@ pub fn run() -> tauri::Result<()> {
             opakt_pick_pack_files,
             opakt_pick_pack_folder,
             opakt_pick_pack_output,
-            opakt_pack_archive
+            opakt_pack_archive,
+            opakt_app_version,
+            opakt_changelog_local,
+            opakt_changelog_sync,
+            opakt_changelog_clear_cache,
+            opakt_open_external_https,
+            opakt_open_release_page,
+            opakt_open_release_mirror_page,
+            opakt_get_settings,
+            opakt_save_network_mode,
+            opakt_file_assoc_overview,
+            opakt_file_assoc_set_default,
+            opakt_file_assoc_remove_default,
+            opakt_file_assoc_set_open_with,
+            opakt_file_assoc_open_user_choice,
+            opakt_open_system_default_apps,
+            opakt_take_startup_selection,
+            window_chrome::opakt_window_minimize,
+            window_chrome::opakt_window_toggle_maximize,
+            window_chrome::opakt_window_is_maximized,
+            window_chrome::opakt_window_close,
+            window_chrome::opakt_window_start_dragging
         ])
         .run(tauri::generate_context!())
 }
