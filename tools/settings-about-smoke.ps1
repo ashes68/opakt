@@ -4,7 +4,7 @@
 # Safety:
 # - Refuses to run if another opakt-desktop.exe is already running (avoids touching user sessions
 #   and avoids colliding on the global single-instance mutex).
-# - Exports and restores touched HKCU registry keys (.pakt, Opakt.Archive, Applications\opakt-desktop.exe,
+# - Exports and restores touched HKCU registry keys (all 14 supported extensions, Opakt.Archive, Applications\opakt-desktop.exe,
 #   Software\Opakt, RegisteredApplications value) in `finally`, then notifies Shell association change.
 # - Backups and restores real settings.json and changelog cache files in the user profile, and removes
 #   any temporary helper source before exiting.
@@ -75,6 +75,19 @@ function Backup-RegKey([string]$subKey, [string]$fileName) {
 
 $regTargets = @(
     (Backup-RegKey "Software\Classes\.pakt" "pakt.reg"),
+    (Backup-RegKey "Software\Classes\.zip" "zip.reg"),
+    (Backup-RegKey "Software\Classes\.7z" "sevenz.reg"),
+    (Backup-RegKey "Software\Classes\.rar" "rar.reg"),
+    (Backup-RegKey "Software\Classes\.tar" "tar.reg"),
+    (Backup-RegKey "Software\Classes\.tar.gz" "tar_gz.reg"),
+    (Backup-RegKey "Software\Classes\.tgz" "tgz.reg"),
+    (Backup-RegKey "Software\Classes\.tar.xz" "tar_xz.reg"),
+    (Backup-RegKey "Software\Classes\.txz" "txz.reg"),
+    (Backup-RegKey "Software\Classes\.tar.zst" "tar_zst.reg"),
+    (Backup-RegKey "Software\Classes\.tzst" "tzst.reg"),
+    (Backup-RegKey "Software\Classes\.tar.bz2" "tar_bz2.reg"),
+    (Backup-RegKey "Software\Classes\.tbz2" "tbz2.reg"),
+    (Backup-RegKey "Software\Classes\.tbz" "tbz.reg"),
     (Backup-RegKey "Software\Classes\Opakt.Archive" "progid.reg"),
     (Backup-RegKey "Software\Classes\Applications\opakt-desktop.exe" "app-exe.reg"),
     (Backup-RegKey "Software\Opakt" "opakt-sw.reg")

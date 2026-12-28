@@ -1,0 +1,14 @@
+[package]
+name = "opakt-rar"
+description = "Opakt RAR read-only adapter (RAR4/RAR5 list, verify and extract; no writer)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+opakt-archive-core = { path = "../opakt-archive-core" }
+# Pure Rust features only: crypto-rust uses RustCrypto AES/HMAC/CBC and never
+# pulls in aws-lc-rs (C/CMake). Pinned exactly per the dependency policy.
+unrar-rs = { version = "=0.16.5", default-features = false, features = ["crypto-rust"] }

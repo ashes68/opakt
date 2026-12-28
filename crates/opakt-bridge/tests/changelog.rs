@@ -92,25 +92,27 @@ fn make_service(dir: &TempDir, current: &str) -> ChangelogService {
 #[test]
 fn real_repo_changelog_embeds_cleanly() {
     let tmp = TempDir::new("real-bundled");
-    let svc = make_service(&tmp, "0.1.0-preview.2");
+    let svc = make_service(&tmp, "0.1.0-preview.3");
     let snap = svc.local_snapshot();
     assert_eq!(snap.api_version, "changelog-v1");
     assert_eq!(snap.source, ChangelogSource::Bundled);
-    assert_eq!(snap.current_version, "0.1.0-preview.2");
-    assert_eq!(snap.releases.len(), 2);
-    assert_eq!(snap.releases[0].version, "0.1.0-preview.2");
-    assert_eq!(snap.releases[1].version, "0.1.0-preview.1");
+    assert_eq!(snap.current_version, "0.1.0-preview.3");
+    assert_eq!(snap.releases.len(), 3);
+    assert_eq!(snap.releases[0].version, "0.1.0-preview.3");
+    assert_eq!(snap.releases[1].version, "0.1.0-preview.2");
+    assert_eq!(snap.releases[2].version, "0.1.0-preview.1");
     assert!(snap.releases[0].is_current);
     assert!(!snap.releases[1].is_current);
     assert!(snap.releases[0].prerelease);
     assert!(!snap.update_available);
-    assert!(snap.releases[0].body_markdown.contains("SHA256 校验值"));
-    assert!(snap.releases[0].body_markdown.contains("| 文件 | SHA256 |"));
+    assert!(snap.releases[0].body_markdown.contains("多格式读取与提取"));
     assert!(snap.releases[0].body_markdown.contains("### 新功能与改进"));
+    assert!(snap.releases[1].body_markdown.contains("SHA256 校验值"));
+    assert!(snap.releases[1].body_markdown.contains("| 文件 | SHA256 |"));
     assert!(!snap.releases[0].body_markdown.contains("- prerelease:"));
     assert_eq!(
         snap.bundled_latest_version.as_deref(),
-        Some("0.1.0-preview.2")
+        Some("0.1.0-preview.3")
     );
     assert!(snap.bundled_has_current);
     assert_eq!(snap.fetched_at_unix_ms, None);
@@ -150,10 +152,10 @@ fn bundled_parser_handles_unreleased_malformed_multibyte_and_meta_zone() {
 #[test]
 fn bundled_marks_newer_when_app_is_older_than_bundled_notes() {
     let tmp = TempDir::new("bundled-older");
-    let svc = make_service(&tmp, "0.1.0-preview.1");
+    let svc = make_service(&tmp, "0.1.0-preview.2");
     let snap = svc.local_snapshot();
-    assert_eq!(snap.releases.len(), 2);
-    assert_eq!(snap.releases[0].version, "0.1.0-preview.2");
+    assert_eq!(snap.releases.len(), 3);
+    assert_eq!(snap.releases[0].version, "0.1.0-preview.3");
     assert!(snap.releases[0].is_newer);
     assert!(!snap.releases[0].is_current);
     assert!(snap.update_available);
@@ -471,9 +473,11 @@ fn api_403_rate_limit_automatically_falls_back_to_atom_online() {
     assert!(snap.notice.as_deref().unwrap_or("").contains("限流"));
     assert!(svc.cache_file_exists(), "Atom 成功也应写入离线缓存");
 
-    // Offline after that: local read serves the Atom-sourced cache.
+    // Offline after that: local read keeps the Atom-sourced cache on disk, but bundled
+    // notes (preview.3) are newer than the fixture (preview.2), so Bundled wins locally.
     let offline_local = svc.local_snapshot();
-    assert_eq!(offline_local.source, ChangelogSource::Cache);
+    assert_eq!(offline_local.source, ChangelogSource::Bundled);
+    assert!(offline_local.has_cache);
 }
 
 #[test]
@@ -492,14 +496,14 @@ fn corrupt_oversized_or_wrong_schema_cache_degrades_to_bundled_and_can_be_cleare
         let tmp = TempDir::new(label);
         std::fs::create_dir_all(tmp.path().join("cache")).unwrap();
         std::fs::write(tmp.path().join("cache/changelog-cache-v1.json"), &content).unwrap();
-        let svc = make_service(&tmp, "0.1.0-preview.2");
+        let svc = make_service(&tmp, "0.1.0-preview.3");
         let snap = svc.local_snapshot();
         assert_eq!(
             snap.source,
             ChangelogSource::Bundled,
             "{label} must fall back to bundled"
         );
-        assert_eq!(snap.releases.len(), 2);
+        assert_eq!(snap.releases.len(), 3);
         assert!(
             snap.has_cache,
             "file still exists so clear-cache stays available"
@@ -526,18 +530,18 @@ fn corrupt_oversized_or_wrong_schema_cache_degrades_to_bundled_and_can_be_cleare
 
 #[test]
 fn local_priority_prefers_newer_between_cache_and_bundled() {
-    // Case 1: user is on an older app (current 0.1.0-preview.2), cached notes include preview.3
-    // while bundled CHANGELOG.md is from preview.2 -> cache is newer, show Cache.
+    // Case 1: user is on an older app (current 0.1.0-preview.2), cached notes include preview.4
+    // while bundled CHANGELOG.md is from preview.3 -> cache is newer, show Cache.
     let tmp1 = TempDir::new("cache-newer");
     let svc1 = make_service(&tmp1, "0.1.0-preview.2");
     let f1 = MapFetcher::new(vec![(
         FetchKind::GithubApi,
-        ok_resp(200, &api_json_two_releases("v0.1.0-preview.3")),
+        ok_resp(200, &api_json_two_releases("v0.1.0-preview.4")),
     )]);
     svc1.sync_online(&f1);
     let s1 = svc1.local_snapshot();
     assert_eq!(s1.source, ChangelogSource::Cache);
-    assert_eq!(s1.latest_version.as_deref(), Some("0.1.0-preview.3"));
+    assert_eq!(s1.latest_version.as_deref(), Some("0.1.0-preview.4"));
 
     // Case 2: app upgraded to a newer version whose bundled CHANGELOG is newer than an old cache
     // (simulate by seeding a cache containing only an older version).
@@ -572,7 +576,7 @@ fn local_priority_prefers_newer_between_cache_and_bundled() {
         ChangelogSource::Bundled,
         "内置快照更新时应优先于旧缓存"
     );
-    assert_eq!(s2.latest_version.as_deref(), Some("0.1.0-preview.2"));
+    assert_eq!(s2.latest_version.as_deref(), Some("0.1.0-preview.3"));
     assert!(s2.has_cache, "旧缓存文件仍在磁盘上，提供清除按钮");
     assert!(s2.notice.is_some());
 }
@@ -606,7 +610,7 @@ fn cache_write_failure_still_delivers_online_content_without_lying_about_cache()
 #[test]
 fn clear_cache_removes_cache_and_restores_bundled_view() {
     let tmp = TempDir::new("clear-cache");
-    let svc = make_service(&tmp, "0.1.0-preview.2");
+    let svc = make_service(&tmp, "0.1.0-preview.3");
     let f = MapFetcher::new(vec![(
         FetchKind::GithubApi,
         ok_resp(200, &api_json_two_releases("v0.1.0-preview.3")),
@@ -616,7 +620,7 @@ fn clear_cache_removes_cache_and_restores_bundled_view() {
     let after = svc.clear_cache();
     assert_eq!(after.source, ChangelogSource::Bundled);
     assert!(!after.has_cache);
-    assert_eq!(after.latest_version.as_deref(), Some("0.1.0-preview.2"));
+    assert_eq!(after.latest_version.as_deref(), Some("0.1.0-preview.3"));
     assert!(!svc.cache_file_exists());
 }
 

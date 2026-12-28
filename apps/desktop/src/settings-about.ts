@@ -251,15 +251,29 @@ export function setupSettingsAndAbout(): void {
   const settingsBadgeBtn = req<HTMLButtonElement>("settings-open-btn");
   const aboutStatusBtn = req<HTMLButtonElement>("status-about-btn");
 
-  const assocBadge = req<HTMLElement>("assoc-pakt-badge");
-  const assocDetail = req<HTMLElement>("assoc-pakt-detail");
-  const assocSetDefaultBtn = req<HTMLButtonElement>("assoc-set-default-btn");
-  const assocRemoveDefaultBtn = req<HTMLButtonElement>("assoc-remove-default-btn");
-  const assocSystemChoiceBtn = req<HTMLButtonElement>("assoc-system-choice-btn");
+  const assocSummary = req<HTMLElement>("assoc-summary");
+  const assocFormatList = req<HTMLElement>("assoc-format-list");
   const assocMsSettingsBtn = req<HTMLButtonElement>("assoc-ms-settings-btn");
   const assocOpenWithCheck = req<HTMLInputElement>("assoc-openwith-check");
   const assocFeedback = req<HTMLElement>("assoc-feedback");
-  const assocPlannedList = req<HTMLElement>("assoc-planned-list");
+
+  const settingsTabs = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("[data-settings-tab]"),
+  );
+  const settingsPanels = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-settings-panel]"),
+  );
+  const themeRadios = Array.from(
+    document.querySelectorAll<HTMLInputElement>('input[name="settings-theme-mode"]'),
+  );
+  const effectsRadios = Array.from(
+    document.querySelectorAll<HTMLInputElement>('input[name="settings-effects-mode"]'),
+  );
+  const effectsStatus = req<HTMLElement>("settings-effects-status");
+
+  let supportedExts: string[] = [];
+  let currentThemeMode: "system" | "light" | "dark" = "system";
+  let currentEffectsPreference: "auto" | "full" | "lite" = "auto";
 
   const netModeRadios = Array.from(
     document.querySelectorAll<HTMLInputElement>('input[name="network-mode"]'),
@@ -287,6 +301,122 @@ export function setupSettingsAndAbout(): void {
   const aboutApiVersion = req<HTMLElement>("about-api-version");
   const aboutNetHint = req<HTMLElement>("about-net-hint");
 
+  // ── Settings tabs (left category nav → right panel) ─────────────────────
+  function activateSettingsTab(tab: string): void {
+    for (const btn of settingsTabs) {
+      const active = btn.dataset.settingsTab === tab;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.tabIndex = active ? 0 : -1;
+    }
+    for (const panel of settingsPanels) {
+      panel.classList.toggle("is-active", panel.dataset.settingsPanel === tab);
+    }
+  }
+
+  for (const btn of settingsTabs) {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.settingsTab) activateSettingsTab(btn.dataset.settingsTab);
+    });
+    btn.addEventListener("keydown", (event) => {
+      const index = settingsTabs.indexOf(btn);
+      let nextIndex = index;
+      if (event.key === "ArrowDown") nextIndex = (index + 1) % settingsTabs.length;
+      else if (event.key === "ArrowUp") nextIndex = (index - 1 + settingsTabs.length) % settingsTabs.length;
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = settingsTabs.length - 1;
+      else return;
+      event.preventDefault();
+      const next = settingsTabs[nextIndex];
+      next?.focus();
+      if (next?.dataset.settingsTab) activateSettingsTab(next.dataset.settingsTab);
+    });
+  }
+
+  // ── Appearance: theme & effects (synced with top-bar controls) ──────────
+  function syncThemeRadios(mode: string): void {
+    currentThemeMode = mode === "light" || mode === "dark" ? mode : "system";
+    for (const radio of themeRadios) {
+      radio.checked = radio.value === currentThemeMode;
+      radio.closest(".settings-choice")?.classList.toggle("is-selected", radio.checked);
+    }
+  }
+
+  function effectsStatusText(
+    preference: "auto" | "full" | "lite",
+    effective: "full" | "lite",
+    autoReason?: string | null,
+  ): string {
+    if (preference === "full") return "完整效果（手动指定）";
+    if (preference === "lite") return "精简模式（手动指定）";
+    if (effective === "lite") {
+      return `自动 → 精简模式${autoReason ? `（检测到${autoReason}）` : "（检测到软件渲染环境）"}`;
+    }
+    return "自动 → 完整效果（图形加速正常）";
+  }
+
+  function syncEffectsRadios(
+    preference: string,
+    effective?: string | null,
+    autoReason?: string | null,
+  ): void {
+    currentEffectsPreference =
+      preference === "full" || preference === "lite" ? preference : "auto";
+    for (const radio of effectsRadios) {
+      radio.checked = radio.value === currentEffectsPreference;
+      radio.closest(".settings-choice")?.classList.toggle("is-selected", radio.checked);
+    }
+    const domEffective =
+      effective === "lite" || document.documentElement.dataset.effects === "lite" ? "lite" : "full";
+    effectsStatus.textContent = effectsStatusText(
+      currentEffectsPreference,
+      domEffective,
+      autoReason,
+    );
+  }
+
+  try {
+    const storedTheme = window.localStorage.getItem("opakt-theme-mode");
+    syncThemeRadios(storedTheme ?? "system");
+    const storedEffects = window.localStorage.getItem("opakt-effects-mode");
+    syncEffectsRadios(storedEffects ?? "auto", document.documentElement.dataset.effects);
+  } catch {
+    syncThemeRadios(document.documentElement.dataset.theme ?? "system");
+    syncEffectsRadios("auto", document.documentElement.dataset.effects);
+  }
+
+  for (const radio of themeRadios) {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      document.dispatchEvent(
+        new CustomEvent("opakt:theme-request", { detail: { mode: radio.value } }),
+      );
+    });
+  }
+
+  for (const radio of effectsRadios) {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      document.dispatchEvent(
+        new CustomEvent("opakt:effects-request", { detail: { mode: radio.value } }),
+      );
+    });
+  }
+
+  document.addEventListener("opakt:theme-changed", (event) => {
+    const mode = (event as CustomEvent<{ mode?: string }>).detail?.mode ?? "system";
+    syncThemeRadios(mode);
+  });
+
+  document.addEventListener("opakt:effects-changed", (event) => {
+    const detail = (event as CustomEvent<{
+      preference?: string;
+      effective?: string;
+      autoReason?: string | null;
+    }>).detail;
+    syncEffectsRadios(detail?.preference ?? "auto", detail?.effective, detail?.autoReason);
+  });
+
   // ── Network mode rendering & persistence ────────────────────────────────
   function applyNetworkModeUI(mode: NetworkMode): void {
     currentNetworkMode = mode;
@@ -302,7 +432,7 @@ export function setupSettingsAndAbout(): void {
       mode === "mirror"
         ? "当前网络策略：加速镜像优先（gh-proxy.com）。检查更新与联网同步会优先走镜像，同时也可直接点下方按钮打开下载页。"
         : mode === "official"
-          ? "当前网络策略：仅 GitHub 官方直连。若直连缓慢，可在「设置 → 网络与更新源」改为自动选择或加速镜像优先。"
+          ? "当前网络策略：仅 GitHub 官方直连。若直连缓慢，可在「设置 → 网络与更新」改为自动选择或加速镜像优先。"
           : "当前网络策略：自动选择（官方直连不畅时自动切国内加速镜像）。下载安装包直连慢时可点「加速打开发布页」。";
   }
 
@@ -353,102 +483,169 @@ export function setupSettingsAndAbout(): void {
   }
 
   // ── File association rendering & actions ────────────────────────────────
-  function renderPlanned(planned: PlannedAssocItem[]): void {
-    assocPlannedList.replaceChildren();
-    for (const item of planned) {
-      const chip = el<HTMLSpanElement>("span");
-      chip.className = "assoc-planned-chip";
-      chip.title = `${item.label}：${item.note}`;
-      chip.setAttribute("aria-disabled", "true");
-      const extLabel = el<HTMLSpanElement>("span");
-      extLabel.className = "assoc-planned-ext";
-      extLabel.textContent = `.${item.ext}`;
-      chip.appendChild(extLabel);
-      assocPlannedList.appendChild(chip);
-    }
-  }
 
-  function applyAssocItem(item: FileAssocItem, platformSupported: boolean): void {
+  function createAssocRow(item: FileAssocItem, platformSupported: boolean): HTMLElement {
+    const row = el<HTMLDivElement>("div");
+    row.className = "assoc-format-row";
+    row.dataset.ext = item.ext;
+    row.setAttribute("role", "listitem");
+
+    const main = el<HTMLDivElement>("div");
+    main.className = "assoc-row-main";
+    const extInfo = el<HTMLDivElement>("div");
+    extInfo.className = "assoc-ext-info";
+    const extName = el<HTMLSpanElement>("span");
+    extName.className = "assoc-ext-name";
+    extName.textContent = `.${item.ext}`;
+    const extLabel = el<HTMLSpanElement>("span");
+    extLabel.className = "assoc-ext-label";
+    extLabel.textContent = item.label;
+    extInfo.append(extName, extLabel);
+
+    const badge = el<HTMLSpanElement>("span");
+    badge.className = "pref-badge";
+    if (item.ext === "pakt") badge.id = "assoc-pakt-badge";
     if (!platformSupported) {
-      setBadge(assocBadge, "当前平台暂不支持", "neutral");
-      assocDetail.textContent = "系统默认打开方式关联目前仅支持 Windows 10 / 11（其他平台规划中）。";
-      assocSetDefaultBtn.disabled = true;
-      assocRemoveDefaultBtn.disabled = true;
-      assocSystemChoiceBtn.disabled = true;
-      assocMsSettingsBtn.disabled = true;
-      assocOpenWithCheck.disabled = true;
-      return;
+      setBadge(badge, "当前平台暂不支持", "neutral");
+    } else if (item.isDefault) {
+      setBadge(badge, "已是默认打开方式", "ok");
+    } else if (item.hasUserChoice) {
+      setBadge(badge, "系统已固定选择", "warn");
+    } else {
+      setBadge(badge, "未设为默认", "neutral");
     }
+    main.append(extInfo, badge);
 
-    if (item.isDefault) {
-      setBadge(assocBadge, "已是默认打开方式", "ok");
-      assocDetail.textContent = `双击 .pakt 文件将使用 Opakt 打开（已通过系统接口实时核验）。`;
+    const detail = el<HTMLParagraphElement>("p");
+    detail.className = "assoc-detail";
+    if (item.ext === "pakt") detail.id = "assoc-pakt-detail";
+    if (!platformSupported) {
+      detail.textContent = "系统默认打开方式关联目前仅支持 Windows 10 / 11（其他平台规划中）。";
+    } else if (item.isDefault) {
+      detail.textContent = `双击 .${item.ext} 文件将使用 Opakt 打开（已通过系统接口实时核验）。`;
     } else if (item.hasUserChoice) {
       const current = item.currentDefaultName ?? "其他程序";
-      setBadge(assocBadge, "系统已固定选择", "warn");
-      assocDetail.textContent = `当前系统默认由「${current}」打开。Windows 已记录用户默认选择，可点击「系统选择窗口…」或「默认应用页」在系统界面确认切换。`;
+      detail.textContent = `当前系统默认由「${current}」打开。Windows 已记录用户默认选择，可点击「系统选择窗口…」或「Windows 默认应用页」在系统界面确认切换。`;
     } else {
-      const current = item.currentDefaultName ? `当前由「${item.currentDefaultName}」打开` : "当前尚未关联默认程序";
-      setBadge(assocBadge, "未设为默认", "neutral");
-      assocDetail.textContent = `${current}。设为默认后双击 .pakt 将直接用 Opakt 打开并自动载入。`;
+      const current = item.currentDefaultName
+        ? `当前由「${item.currentDefaultName}」打开`
+        : "当前尚未关联默认程序";
+      detail.textContent = `${current}。设为默认后双击 .${item.ext} 将直接用 Opakt 打开并自动载入。`;
     }
 
-    assocSetDefaultBtn.disabled = assocBusy || item.isDefault;
-    assocSetDefaultBtn.textContent = item.isDefault ? "已设为默认" : "设为默认";
-    assocRemoveDefaultBtn.disabled = assocBusy || (!item.isDefault && !item.openWithListed);
-    assocSystemChoiceBtn.disabled = assocBusy;
-    assocMsSettingsBtn.disabled = assocBusy;
-    assocOpenWithCheck.disabled = assocBusy;
-    assocOpenWithCheck.checked = item.openWithListed;
+    const actions = el<HTMLDivElement>("div");
+    actions.className = "assoc-actions";
+
+    const setBtn = el<HTMLButtonElement>("button");
+    setBtn.type = "button";
+    setBtn.className = "btn btn-small btn-primary";
+    setBtn.dataset.assocAction = "set";
+    setBtn.dataset.ext = item.ext;
+    if (item.ext === "pakt") setBtn.id = "assoc-set-default-btn";
+    setBtn.disabled = assocBusy || !platformSupported || item.isDefault;
+    setBtn.textContent = item.isDefault ? "已设为默认" : "设为默认";
+
+    const removeBtn = el<HTMLButtonElement>("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn btn-small";
+    removeBtn.dataset.assocAction = "remove";
+    removeBtn.dataset.ext = item.ext;
+    if (item.ext === "pakt") removeBtn.id = "assoc-remove-default-btn";
+    removeBtn.disabled =
+      assocBusy || !platformSupported || (!item.isDefault && !item.openWithListed);
+    removeBtn.textContent = "恢复默认";
+
+    const choiceBtn = el<HTMLButtonElement>("button");
+    choiceBtn.type = "button";
+    choiceBtn.className = "btn btn-small";
+    choiceBtn.dataset.assocAction = "choice";
+    choiceBtn.dataset.ext = item.ext;
+    choiceBtn.title = "调用 Windows 系统默认打开方式选择窗口";
+    if (item.ext === "pakt") choiceBtn.id = "assoc-system-choice-btn";
+    choiceBtn.disabled = assocBusy || !platformSupported;
+    choiceBtn.textContent = "系统选择窗口…";
+
+    actions.append(setBtn, removeBtn, choiceBtn);
+    row.append(main, detail, actions);
+    return row;
+  }
+
+  function renderAssocOverview(overview: FileAssocOverview): void {
+    supportedExts = overview.supported.map((item) => item.ext);
+    assocFormatList.replaceChildren();
+
+    if (!overview.platformSupported) {
+      assocSummary.textContent = "当前平台暂不支持文件关联设置（仅支持 Windows 10 / 11）。";
+    } else if (overview.supported.length === 0) {
+      assocSummary.textContent = "当前没有可设置关联的格式。";
+    } else {
+      const defaultCount = overview.supported.filter((item) => item.isDefault).length;
+      assocSummary.textContent = `已识别 ${overview.supported.length} 种支持格式，其中 ${defaultCount} 种已用 Opakt 作为默认打开方式。`;
+    }
+
+    if (overview.supported.length === 0) {
+      const empty = el<HTMLDivElement>("div");
+      empty.className = "assoc-loading";
+      empty.textContent = "未读取到支持格式信息。";
+      assocFormatList.appendChild(empty);
+    } else {
+      for (const item of overview.supported) {
+        assocFormatList.appendChild(createAssocRow(item, overview.platformSupported));
+      }
+    }
+
+    const total = overview.supported.length;
+    const listedCount = overview.supported.filter((item) => item.openWithListed).length;
+    assocOpenWithCheck.disabled = assocBusy || !overview.platformSupported || total === 0;
+    assocOpenWithCheck.checked = total > 0 && listedCount === total;
+    assocOpenWithCheck.indeterminate = listedCount > 0 && listedCount < total;
+    assocMsSettingsBtn.disabled = assocBusy || !overview.platformSupported;
   }
 
   async function refreshAssocOverview(): Promise<void> {
     try {
       const overview = await invoke<FileAssocOverview>("opakt_file_assoc_overview");
-      renderPlanned(overview.planned);
-      const paktItem =
-        overview.supported.find((it) => it.ext === "pakt") ?? overview.supported[0];
-      if (paktItem) {
-        applyAssocItem(paktItem, overview.platformSupported);
-      } else {
-        applyAssocItem(
-          {
-            ext: "pakt",
-            label: "Pakt 归档",
-            supported: false,
-            isDefault: false,
-            currentDefaultName: null,
-            openWithListed: false,
-            hasUserChoice: false,
-          },
-          overview.platformSupported,
-        );
-      }
+      renderAssocOverview(overview);
     } catch (raw) {
-      setBadge(assocBadge, "读取失败", "warn");
+      assocSummary.textContent = "读取文件关联状态失败。";
+      assocFormatList.replaceChildren();
+      const msg = el<HTMLDivElement>("div");
+      msg.className = "assoc-loading";
+      msg.textContent = "无法读取系统关联状态，请稍后重试。";
+      assocFormatList.appendChild(msg);
       showFeedback(assocFeedback, `读取文件关联状态失败：${describeError(raw)}`, "warn");
+    }
+  }
+
+  function setAssocControlsBusy(busy: boolean): void {
+    for (const btn of assocFormatList.querySelectorAll<HTMLButtonElement>("button")) {
+      if (busy) {
+        btn.disabled = true;
+      }
+    }
+    if (busy) {
+      assocOpenWithCheck.disabled = true;
+      assocMsSettingsBtn.disabled = true;
     }
   }
 
   async function runAssocAction(
     command: string,
     args: Record<string, unknown>,
+    successMessage?: string,
   ): Promise<void> {
     if (assocBusy) return;
     assocBusy = true;
-    assocSetDefaultBtn.disabled = true;
-    assocRemoveDefaultBtn.disabled = true;
-    assocSystemChoiceBtn.disabled = true;
-    assocOpenWithCheck.disabled = true;
+    setAssocControlsBusy(true);
     hideFeedback(assocFeedback);
     try {
       const result = await invoke<FileAssocAction>(command, args);
-      assocBusy = false;
-      applyAssocItem(result.item, true);
-      const kind = result.success ? "ok" : "warn";
-      showFeedback(assocFeedback, result.message, kind);
+      showFeedback(
+        assocFeedback,
+        successMessage ?? result.message,
+        result.success ? "ok" : "warn",
+      );
     } catch (raw) {
-      assocBusy = false;
       showFeedback(assocFeedback, describeError(raw), "warn");
     } finally {
       assocBusy = false;
@@ -456,16 +653,20 @@ export function setupSettingsAndAbout(): void {
     }
   }
 
-  assocSetDefaultBtn.addEventListener("click", () => {
-    void runAssocAction("opakt_file_assoc_set_default", { ext: "pakt" });
-  });
-
-  assocRemoveDefaultBtn.addEventListener("click", () => {
-    void runAssocAction("opakt_file_assoc_remove_default", { ext: "pakt" });
-  });
-
-  assocSystemChoiceBtn.addEventListener("click", () => {
-    void runAssocAction("opakt_file_assoc_open_user_choice", { ext: "pakt" });
+  assocFormatList.addEventListener("click", (event) => {
+    if (assocBusy || !(event.target instanceof Element)) return;
+    const btn = event.target.closest<HTMLButtonElement>("[data-assoc-action]");
+    if (!btn || btn.disabled) return;
+    const ext = btn.dataset.ext;
+    const action = btn.dataset.assocAction;
+    if (!ext || !action) return;
+    if (action === "set") {
+      void runAssocAction("opakt_file_assoc_set_default", { ext });
+    } else if (action === "remove") {
+      void runAssocAction("opakt_file_assoc_remove_default", { ext });
+    } else if (action === "choice") {
+      void runAssocAction("opakt_file_assoc_open_user_choice", { ext });
+    }
   });
 
   assocMsSettingsBtn.addEventListener("click", () => {
@@ -474,7 +675,7 @@ export function setupSettingsAndAbout(): void {
         await invoke("opakt_open_system_default_apps");
         showFeedback(
           assocFeedback,
-          "已在系统「设置 → 应用 → 默认应用」中打开，可搜索 Opakt 或 .pakt 手动指定默认程序。",
+          "已在系统「设置 → 应用 → 默认应用」中打开，可搜索 Opakt 或对应扩展名（如 .pakt、.zip）手动指定默认程序。",
           "info",
         );
       } catch (raw) {
@@ -484,8 +685,36 @@ export function setupSettingsAndAbout(): void {
   });
 
   assocOpenWithCheck.addEventListener("change", () => {
-    const next = assocOpenWithCheck.checked;
-    void runAssocAction("opakt_file_assoc_set_open_with", { ext: "pakt", enabled: next });
+    void (async () => {
+      if (assocBusy) return;
+      const enabled = assocOpenWithCheck.checked;
+      const exts = supportedExts.slice();
+      if (exts.length === 0) return;
+      assocBusy = true;
+      setAssocControlsBusy(true);
+      hideFeedback(assocFeedback);
+      let ok = 0;
+      const failed: string[] = [];
+      for (const ext of exts) {
+        try {
+          const result = await invoke<FileAssocAction>("opakt_file_assoc_set_open_with", {
+            ext,
+            enabled,
+          });
+          if (result.success) ok += 1;
+          else failed.push(ext);
+        } catch {
+          failed.push(ext);
+        }
+      }
+      assocBusy = false;
+      showFeedback(
+        assocFeedback,
+        `已为 ${ok} 种格式${enabled ? "加入" : "移出"}右键「打开方式」列表${failed.length ? `；${failed.length} 种失败（${failed.map((ext) => `.${ext}`).join("、")}）` : "。"}`,
+        failed.length ? "warn" : "ok",
+      );
+      await refreshAssocOverview();
+    })();
   });
 
   // ── Dialogs (mutually exclusive, never stacked with update log) ──────────
@@ -607,7 +836,7 @@ export function setupSettingsAndAbout(): void {
         const extra = snap.notice ? `（${snap.notice}）` : "";
         showFeedback(
           aboutUpdateNotice,
-          `未能连接 GitHub 官方或加速镜像源，本次未获取到线上版本信息${extra}。${cachedHint}建议：1) 在顶栏「设置 → 网络与更新源」切换为「加速镜像优先」后重试；2) 若已开启代理/VPN，确认系统代理生效或切换为「仅 GitHub 官方直连」；3) 直接点下方「加速打开发布页」用浏览器查看。`,
+          `未能连接 GitHub 官方或加速镜像源，本次未获取到线上版本信息${extra}。${cachedHint}建议：1) 在「设置 → 网络与更新」切换为「加速镜像优先」后重试；2) 若已开启代理/VPN，确认系统代理生效或切换为「仅 GitHub 官方直连」；3) 直接点下方「加速打开发布页」用浏览器查看。`,
           "warn",
         );
         aboutUpdateSource.textContent = `本次联网未成功 · 当前网络策略：${networkModeLabel(currentNetworkMode)} · 不会把离线缓存误报为「已是最新」`;

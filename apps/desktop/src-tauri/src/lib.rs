@@ -2,9 +2,11 @@ use opakt_bridge::changelog::{
     validate_external_https_url, ChangelogService, ChangelogSnapshotDto,
 };
 use opakt_bridge::{
-    BridgeError, CapabilitiesDto, DestinationDto, ExtractArchiveDto, ExtractFailureDto,
-    OpaktService, OpenArchiveDto, OperationEventDto, PackArchiveDto, PackOptionsDto, PackOutputDto,
-    PackSourceDto, ProbeArchiveDto, SelectionDto, VerifyArchiveDto, OPERATION_EVENT_NAME,
+    parse_create_spec, BridgeError, CapabilitiesDto, CreateArchiveDto, DestinationDto,
+    EntryPageDto, ExtractAnyDto, ExtractArchiveDto, ExtractFailureDto, OpaktService,
+    OpenArchiveDto, OpenSessionDto, OperationEventDto, PackArchiveDto, PackOptionsDto,
+    PackOutputDto, PackSourceDto, ProbeArchiveDto, SelectionDto, VerifyAnyDto, VerifyArchiveDto,
+    OPERATION_EVENT_NAME,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -121,7 +123,22 @@ async fn opakt_pick_archive(
         dialog_app
             .dialog()
             .file()
+            .add_filter(
+                "支持的压缩包",
+                &[
+                    "pakt", "zip", "7z", "tar", "gz", "xz", "zst", "bz2", "tgz", "txz", "tzst",
+                    "tbz2", "tbz",
+                ],
+            )
             .add_filter("PAKT 归档", &["pakt"])
+            .add_filter("ZIP 归档", &["zip"])
+            .add_filter("7z 归档", &["7z"])
+            .add_filter(
+                "TAR 归档",
+                &[
+                    "tar", "gz", "xz", "zst", "bz2", "tgz", "txz", "tzst", "tbz2", "tbz",
+                ],
+            )
             .blocking_pick_file()
     })
     .await
@@ -174,6 +191,7 @@ async fn opakt_pick_destination(
             pakt_name: None,
             message: "当前平台尚未接入目录树授权选择器（SAF / 文档提供器），请先在桌面端执行提取。"
                 .to_string(),
+            conflict_rel_paths: Vec::new(),
         })
     }
 }
@@ -247,6 +265,108 @@ fn opakt_cancel_operation(
     state.service.cancel_operation(&operation_id)
 }
 
+// ---------------------------------------------------------------------------
+// P0-D 多格式统一命令（ZIP / TAR 家族 / 7z / Pakt）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn opakt_open_archive_session(
+    selection_id: String,
+    password: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<OpenSessionDto, BridgeError> {
+    let service = state.service.clone();
+    run_service(service, move |service| {
+        service.open_archive_session(&selection_id, password)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn opakt_list_entries_page(
+    session_id: String,
+    offset: usize,
+    limit: usize,
+    search_query: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<EntryPageDto, BridgeError> {
+    let service = state.service.clone();
+    run_service(service, move |service| {
+        service.list_entries_page(&session_id, offset, limit, search_query)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn opakt_close_archive_session(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, BridgeError> {
+    let service = state.service.clone();
+    run_service(service, move |service| {
+        service.close_archive_session(&session_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn opakt_verify_archive_any(
+    selection_id: String,
+    password: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<VerifyAnyDto, BridgeError> {
+    let observer = progress_observer(app);
+    let service = state.service.clone();
+    run_service(service, move |service| {
+        service.verify_archive_any_controlled(&selection_id, password, observer)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn opakt_extract_archive_any(
+    selection_id: String,
+    password: Option<String>,
+    destination_id: String,
+    members: Vec<String>,
+    conflict: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ExtractAnyDto, ExtractFailureDto> {
+    let observer = progress_observer(app);
+    let service = state.service.clone();
+    let conflict = conflict.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.extract_archive_any_controlled(
+            &selection_id,
+            password,
+            &destination_id,
+            members,
+            &conflict,
+            observer,
+        )
+    })
+    .await
+    .map_err(|_| ExtractFailureDto::empty(BridgeError::internal()))?
+}
+
+#[tauri::command]
+async fn opakt_create_archive(
+    source_ids: Vec<String>,
+    output_id: String,
+    spec: serde_json::Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CreateArchiveDto, BridgeError> {
+    let parsed = parse_create_spec(&spec)?;
+    let observer = progress_observer(app);
+    let service = state.service.clone();
+    run_service(service, move |service| {
+        service.create_archive_controlled(&source_ids, &output_id, &parsed, observer)
+    })
+    .await
+}
 #[tauri::command]
 async fn opakt_pick_pack_files(
     app: AppHandle,
@@ -288,6 +408,7 @@ async fn opakt_pick_pack_files(
             pakt_code: None,
             pakt_name: None,
             message: "当前平台尚未接入打包文件选择，请先在桌面端使用新建压缩包。".to_string(),
+            conflict_rel_paths: Vec::new(),
         })
     }
 }
@@ -324,6 +445,7 @@ async fn opakt_pick_pack_folder(
             pakt_code: None,
             pakt_name: None,
             message: "当前平台尚未接入打包目录选择，请先在桌面端使用新建压缩包。".to_string(),
+            conflict_rel_paths: Vec::new(),
         })
     }
 }
@@ -332,19 +454,44 @@ async fn opakt_pick_pack_folder(
 async fn opakt_pick_pack_output(
     app: AppHandle,
     default_name: Option<String>,
+    target_format: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Option<PackOutputDto>, BridgeError> {
     #[cfg(desktop)]
     {
+        let format_id = target_format
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "pakt".to_string());
+        let (filter_label, extensions, default_ext): (&str, Vec<&str>, &str) =
+            match format_id.as_str() {
+                "pakt" => ("PAKT 归档", vec!["pakt"], ".pakt"),
+                "zip" => ("ZIP 归档", vec!["zip"], ".zip"),
+                "7z" => ("7z 归档", vec!["7z"], ".7z"),
+                "tar" => ("TAR 归档", vec!["tar"], ".tar"),
+                "tar.gz" => ("TAR.GZ 归档", vec!["tar.gz", "tgz", "gz"], ".tar.gz"),
+                "tar.xz" => ("TAR.XZ 归档", vec!["tar.xz", "txz", "xz"], ".tar.xz"),
+                "tar.zst" => ("TAR.ZST 归档", vec!["tar.zst", "tzst", "zst"], ".tar.zst"),
+                "tar.bz2" => (
+                    "TAR.BZ2 归档",
+                    vec!["tar.bz2", "tbz2", "tbz", "bz2"],
+                    ".tar.bz2",
+                ),
+                _ => return Err(BridgeError::invalid_pack_request("不支持的压缩格式。")),
+            };
         let dialog_app = app.clone();
+        let fallback_name = format!("archive{default_ext}");
         let name = default_name
             .filter(|s| !s.is_empty() && !s.contains(['/', '\\']))
-            .unwrap_or_else(|| "archive.pakt".to_string());
+            .unwrap_or(fallback_name)
+            .clone();
+        let filter_label_owned = filter_label.to_string();
+        let ext_owned: Vec<String> = extensions.iter().map(|s| s.to_string()).collect();
         let picked = tauri::async_runtime::spawn_blocking(move || {
+            let ext_refs: Vec<&str> = ext_owned.iter().map(String::as_str).collect();
             dialog_app
                 .dialog()
                 .file()
-                .add_filter("PAKT 归档", &["pakt"])
+                .add_filter(&filter_label_owned, &ext_refs)
                 .set_file_name(name)
                 .blocking_save_file()
         })
@@ -357,22 +504,24 @@ async fn opakt_pick_pack_output(
             .into_path()
             .map_err(|_| BridgeError::invalid_pack_output())?;
         let service = state.service.clone();
-        let output =
-            run_service(service, move |service| service.register_pack_output(path)).await?;
+        let output = run_service(service, move |service| {
+            service.register_pack_output_for(path, &format_id)
+        })
+        .await?;
         Ok(Some(output))
     }
     #[cfg(mobile)]
     {
-        let _ = (app, default_name, state);
+        let _ = (app, default_name, target_format, state);
         Err(BridgeError {
             code: "INVALID_OUTPUT".to_string(),
             pakt_code: None,
             pakt_name: None,
             message: "当前平台尚未接入压缩包保存位置选择，请先在桌面端使用新建压缩包。".to_string(),
+            conflict_rel_paths: Vec::new(),
         })
     }
 }
-
 #[tauri::command]
 async fn opakt_pack_archive(
     source_ids: Vec<String>,
@@ -445,6 +594,7 @@ fn external_open_error(message: &str) -> BridgeError {
         pakt_code: None,
         pakt_name: None,
         message: message.to_string(),
+        conflict_rel_paths: Vec::new(),
     }
 }
 
@@ -693,6 +843,12 @@ pub fn run() -> tauri::Result<()> {
             opakt_verify_archive,
             opakt_extract_archive,
             opakt_cancel_operation,
+            opakt_open_archive_session,
+            opakt_list_entries_page,
+            opakt_close_archive_session,
+            opakt_verify_archive_any,
+            opakt_extract_archive_any,
+            opakt_create_archive,
             opakt_set_theme,
             opakt_pick_pack_files,
             opakt_pick_pack_folder,

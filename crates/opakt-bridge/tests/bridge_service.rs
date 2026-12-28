@@ -88,12 +88,16 @@ const ENCRYPTED_ROOT: &str = "a05ba5fbaf2837d143b351e0b82d33e5c21d61e2a3e9432e35
 fn capabilities_are_honest_about_pack_and_read_scope() {
     let service = OpaktService::new();
     let caps = service.capabilities();
-    assert_eq!(caps.api_version, "p0c-v1");
+    assert_eq!(caps.api_version, "p0d-v1");
     assert_eq!(caps.phase, PHASE_NAME);
-    assert_eq!(PHASE_NAME, "P0-C");
+    assert_eq!(PHASE_NAME, "P0-D");
     assert!(caps.offline_only);
-    assert_eq!(caps.formats.len(), 1);
-    let pakt = &caps.formats[0];
+    assert_eq!(caps.formats.len(), opakt_bridge::FORMAT_IDS.len());
+    let pakt = caps
+        .formats
+        .iter()
+        .find(|format| format.id == "pakt")
+        .expect("pakt capability row");
     assert_eq!(pakt.id, "pakt");
     assert!(pakt.read);
     assert!(pakt.write);

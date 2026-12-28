@@ -1,0 +1,13 @@
+[package]
+name = "opakt-sevenz"
+description = "Opakt 7z archive adapter (read all methods, AES-256, solid and encrypted headers)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+opakt-archive-core = { path = "../opakt-archive-core" }
+sevenz-rust2 = { workspace = true }
+zeroize = { workspace = true }

@@ -22,6 +22,9 @@ allow = [
     # is still required before any release.
     "MPL-2.0",
     "Zlib",
+    # P0-D multi-format: bzip2 0.6.1 uses pure-Rust libbz2-rs-sys (no C build);
+    # its bzip2-1.0.6 license is BSD-like permissive and is listed here after review.
+    "bzip2-1.0.6",
 ]
 confidence-threshold = 0.8
 

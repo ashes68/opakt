@@ -21,14 +21,27 @@
       <header class="topbar">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
-              <rect x="1" y="1" width="30" height="30" rx="8" class="mark-bg" />
-              <circle cx="16" cy="16" r="9.4" class="mark-ring" />
-              <rect x="11.8" y="11.8" width="8.4" height="8.4" rx="1.7" class="mark-seal" transform="rotate(-9 16 16)" />
+            <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
+              <rect x="1" y="1" width="30" height="30" rx="7.25" fill="#24221e"/>
+              <g transform="rotate(8 22.6 9.2)">
+                <rect x="18.15" y="2.9" width="9.1" height="12.4" rx="1.1" fill="#f8f6f1" stroke="#24221e" stroke-width="1.3"/>
+                <rect x="20.2" y="5.0" width="4.9" height="0.95" rx="0.48" fill="#2c5e50"/>
+                <rect x="20.2" y="7.1" width="3.3" height="0.95" rx="0.48" fill="#2c5e50"/>
+              </g>
+              <path d="M 5 24.2 L 5 8.5 Q 5 6.2 7.3 6.2 L 12.4 6.2 Q 14.15 6.2 15.15 7.7 L 16.1 9.2 L 24.4 9.2 Q 27 9.2 27 11.8 L 27 24.2 Q 27 26.7 24.4 26.7 L 7.6 26.7 Q 5 26.7 5 24.2 Z" fill="#f8f6f1"/>
+              <rect x="7.65" y="16.25" width="1.35" height="2.75" rx="0.67" fill="#24221e"/>
+              <rect x="9.80" y="16.95" width="1.35" height="2.75" rx="0.67" fill="#24221e"/>
+              <rect x="11.95" y="16.25" width="1.35" height="2.75" rx="0.67" fill="#24221e"/>
+              <rect x="14.10" y="16.95" width="1.35" height="2.75" rx="0.67" fill="#24221e"/>
+              <rect x="16.25" y="16.25" width="1.35" height="2.75" rx="0.67" fill="#24221e"/>
+              <rect x="19.9" y="15.75" width="6.1" height="4.0" rx="1.35" fill="#4f8d78"/>
+              <rect x="21.75" y="18.65" width="2.4" height="5.5" rx="1.2" fill="#7eb8a3"/>
+              <circle cx="22.95" cy="21.15" r="0.72" fill="#24221e"/>
+              <path d="M 22.67 21.45 L 22.45 23.15 Q 22.45 23.45 22.95 23.45 Q 23.45 23.45 23.45 23.15 L 23.23 21.45 Z" fill="#24221e"/>
             </svg>
           </div>
           <div class="brand-name">Opakt</div>
-          <button id="version-badge-btn" class="version-badge" type="button" title="Opakt v0.1.0-preview.2 · 点击查看版本与更新日志">v0.1.0-preview.2</button>
+          <button id="version-badge-btn" class="version-badge" type="button" title="Opakt v0.1.0-preview.3 · 点击查看版本与更新日志">v0.1.0-preview.3</button>
         </div>
 
         <div class="topbar-actions">
@@ -105,8 +118,8 @@
           </div>
 
           <div class="topbar-buttons">
-            <button id="pack-open-btn" class="btn" type="button" title="新建一个 .pakt 压缩包">新建压缩包…</button>
-            <button id="pick-btn" class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
+            <button id="pack-open-btn" class="btn" type="button" title="新建 Pakt / ZIP / 7z / TAR 压缩包">新建压缩包…</button>
+            <button id="pick-btn" class="btn btn-primary js-pick" type="button">打开压缩包…</button>
           </div>
           <div class="window-controls" role="group" aria-label="窗口控制">
             <button id="win-min-btn" class="win-btn" type="button" aria-label="最小化" title="最小化">
@@ -149,7 +162,7 @@
               <span id="selection-status" class="status-tag">未选择</span>
             </div>
             <div id="selection-empty" class="muted-block">
-              尚未打开文件。点击“打开 .pakt…”选择一个归档。
+              尚未打开文件。点击“打开压缩包…”选择 Pakt、ZIP、7z、TAR 或 RAR 归档。
             </div>
             <div id="selection-content" class="hidden">
               <div class="file-head">
@@ -237,7 +250,7 @@
             <div class="state-item" id="state-signature">
               <div class="state-head">
                 <span class="state-dot"></span>
-                <span class="state-label">签名状态</span>
+                <span class="state-label">完整性等级</span>
                 <span class="state-index" aria-hidden="true">04</span>
               </div>
               <div class="state-value">未判定</div>
@@ -267,15 +280,15 @@
                 <rect x="53" y="36" width="14" height="11" rx="2" class="art-tab" />
               </svg>
             </div>
-            <h2>选择一个 .pakt 归档开始</h2>
-            <p>浏览、校验和解压 .pakt 归档，也可以新建压缩包。</p>
+            <h2>选择一个压缩包开始</h2>
+            <p>浏览、校验和解压 Pakt、ZIP、7z、TAR 家族与 RAR（只读），也可以新建压缩包。</p>
             <ul class="empty-points">
               <li>查看文件列表并按路径筛选</li>
               <li>整档校验、解压全部/所选文件，或新建压缩包</li>
               <li>已有同名文件不会被覆盖（全部提取在写入前整体拒绝冲突）；取消时已发布的文件会保留</li>
-              <li>目前仅支持 .pakt 格式，暂不支持 ZIP、7z、RAR</li>
+              <li>支持 Pakt、ZIP、7z、TAR / TAR.GZ / TAR.XZ / TAR.ZST / TAR.BZ2；RAR 支持只读浏览、校验与提取（不新建）</li>
             </ul>
-            <button class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
+            <button class="btn btn-primary js-pick" type="button">打开压缩包…</button>
           </div>
 
           <div id="loading-state" class="panel empty-state hidden">
@@ -303,6 +316,7 @@
             </div>
             <div class="table-footer">
               <span id="table-summary">—</span>
+              <button id="load-more-btn" class="btn btn-ghost btn-small hidden" type="button">加载更多</button>
               <span id="operation-id" class="mono">operation —</span>
             </div>
           </div>
@@ -398,11 +412,11 @@
       </main>
 
       <footer class="statusbar">
-        <span class="status-left">PAKT-1</span>
+        <span class="status-left">PAKT-1 · ZIP · 7z · TAR</span>
         <span class="status-right">
           <button id="status-about-btn" class="status-link" type="button" title="关于 Opakt · 检查更新" aria-haspopup="dialog" aria-controls="about-modal">关于</button>
           <span class="status-sep" aria-hidden="true">·</span>
-          <button id="status-changelog-btn" class="status-link" type="button" title="当前版本 v0.1.0-preview.2，点击查看更新日志">更新日志 · v0.1.0-preview.2</button>
+          <button id="status-changelog-btn" class="status-link" type="button" title="当前版本 v0.1.0-preview.3，点击查看更新日志">更新日志 · v0.1.0-preview.3</button>
         </span>
       </footer>
     </div>
@@ -437,37 +451,31 @@
 
         <section class="pack-section">
           <div class="pack-grid">
-            <div class="pack-field pack-span-full">
-              <span class="field-label">加密方式</span>
-              <div class="radio-group">
-                <label>
-                  <input id="pack-encrypt-none" name="pack-encrypt-mode" type="radio" value="plain" checked />
-                  不加密
-                </label>
-                <label>
-                  <input id="pack-encrypt-password" name="pack-encrypt-mode" type="radio" value="password" />
-                  口令加密
-                </label>
-              </div>
-            </div>
+            <label class="pack-field field-label pack-span-full" for="pack-format">
+              压缩格式
+              <select id="pack-format" class="field-input">
+                <option value="pakt">Pakt（.pakt，默认旗舰：加密、完整性与自愈条带）</option>
+                <option value="zip">ZIP（.zip，通用兼容；可选 AES-256）</option>
+                <option value="7z">7z（.7z，高压缩率；可选加密文件名）</option>
+                <option value="tar">TAR 归档（.tar / .tar.gz / .tar.xz / .tar.zst / .tar.bz2）</option>
+              </select>
+            </label>
 
-            <div id="pack-password-row" class="pack-field pack-span-full hidden">
-              <div class="password-inputs-grid">
-                <label class="field-label" for="pack-password-input">
-                  口令
-                  <input id="pack-password-input" class="field-input" type="password" autocomplete="off" placeholder="输入口令" />
-                </label>
-                <label class="field-label" for="pack-password-confirm">
-                  确认口令
-                  <input id="pack-password-confirm" class="field-input" type="password" autocomplete="off" placeholder="再次输入口令" />
-                </label>
-              </div>
-              <label class="check-row show-password-row">
-                <input id="pack-show-password" type="checkbox" />
-                显示口令（方便核对输入）
-              </label>
-            </div>
+            <label id="pack-tar-outer-field" class="pack-field field-label pack-span-full hidden" for="pack-tar-outer">
+              TAR 外层封装
+              <select id="pack-tar-outer" class="field-input">
+                <option value="none">TAR（不压缩）</option>
+                <option value="gz">GZ（gzip，快速通用）</option>
+                <option value="xz">XZ（高压缩率，纯 Rust 编码）</option>
+                <option value="zst">ZST（zstd，较快且压缩率适中）</option>
+                <option value="bz2">BZ2（bzip2）</option>
+              </select>
+            </label>
+          </div>
+          <p id="pack-format-note" class="pack-inline-note"></p>
 
+          <!-- Pakt 专属选项 -->
+          <div id="pack-section-pakt" class="pack-grid">
             <label class="pack-field field-label" for="pack-codec">
               压缩方式
               <select id="pack-codec" class="field-input">
@@ -524,14 +532,111 @@
               训练共享字典（适合打包大量相似小文件，数据量不足时自动回退）
             </label>
           </div>
-          <p class="pack-hint-line">
+
+          <!-- ZIP 专属选项 -->
+          <div id="pack-section-zip" class="pack-grid hidden">
+            <label class="pack-field field-label" for="pack-zip-method">
+              压缩方式
+              <select id="pack-zip-method" class="field-input">
+                <option value="deflate">Deflate（通用压缩，默认）</option>
+                <option value="store">Store（仅存储，不压缩）</option>
+              </select>
+            </label>
+            <label class="pack-field field-label" for="pack-zip-level">
+              压缩级别（0–9）
+              <input id="pack-zip-level" class="field-input" type="number" min="0" max="9" step="1" value="6" />
+            </label>
+            <label class="pack-field field-label" for="pack-zip-encoding">
+              口令编码
+              <select id="pack-zip-encoding" class="field-input">
+                <option value="">默认（ASCII / UTF-8）</option>
+                <option value="utf8">UTF-8</option>
+                <option value="gbk">GBK（兼容旧版中文解压软件）</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- 7z 专属选项 -->
+          <div id="pack-section-7z" class="pack-grid hidden">
+            <label class="pack-field field-label" for="pack-7z-method">
+              压缩方式
+              <select id="pack-7z-method" class="field-input">
+                <option value="lzma2">LZMA2（默认，推荐）</option>
+                <option value="lzma">LZMA</option>
+                <option value="bzip2">BZip2</option>
+                <option value="deflate">Deflate</option>
+                <option value="copy">Copy（仅存储，不压缩）</option>
+              </select>
+            </label>
+            <label class="pack-field field-label" for="pack-7z-level">
+              压缩级别（0–9，留空为默认）
+              <input id="pack-7z-level" class="field-input" type="number" min="0" max="9" step="1" placeholder="默认" />
+            </label>
+            <label class="pack-field field-label" for="pack-7z-dict">
+              字典大小（MiB，留空自动）
+              <input id="pack-7z-dict" class="field-input" type="number" min="1" max="1024" step="1" placeholder="自动" />
+            </label>
+            <label class="check-row">
+              <input id="pack-7z-solid" type="checkbox" />
+              固实压缩（多个文件共享压缩上下文，提高压缩率）
+            </label>
+          </div>
+
+          <!-- TAR 专属选项 -->
+          <div id="pack-section-tar" class="pack-grid hidden">
+            <p class="pack-inline-note pack-span-full">
+              TAR 家族只做打包与整档流式压缩，不支持口令加密；ZIP / 7z / Pakt 加密请切换对应格式。TAR 的成员信息由外层压缩流整体校验（如 gzip CRC、XZ 校验块、zstd 帧校验、bzip2 CRC）。
+            </p>
+          </div>
+
+          <!-- 加密选项（TAR 自动隐藏） -->
+          <div id="pack-encrypt-block">
+            <div class="pack-grid">
+              <div class="pack-field pack-span-full">
+                <span class="field-label">加密方式</span>
+                <div class="radio-group">
+                  <label>
+                    <input id="pack-encrypt-none" name="pack-encrypt-mode" type="radio" value="plain" checked />
+                    不加密
+                  </label>
+                  <label>
+                    <input id="pack-encrypt-password" name="pack-encrypt-mode" type="radio" value="password" />
+                    口令加密
+                  </label>
+                </div>
+              </div>
+
+              <div id="pack-password-row" class="pack-field pack-span-full hidden">
+                <div class="password-inputs-grid">
+                  <label class="field-label" for="pack-password-input">
+                    口令
+                    <input id="pack-password-input" class="field-input" type="password" autocomplete="off" placeholder="输入口令" />
+                  </label>
+                  <label class="field-label" for="pack-password-confirm">
+                    确认口令
+                    <input id="pack-password-confirm" class="field-input" type="password" autocomplete="off" placeholder="再次输入口令" />
+                  </label>
+                </div>
+                <label class="check-row show-password-row">
+                  <input id="pack-show-password" type="checkbox" />
+                  显示口令（方便核对输入）
+                </label>
+                <label id="pack-7z-encrypt-header-row" class="check-row hidden">
+                  <input id="pack-7z-encrypt-header" type="checkbox" checked />
+                  加密文件名（7z 默认开启：连文件列表一起隐藏，不输入口令无法查看目录）
+                </label>
+                <p id="pack-password-hint" class="pack-inline-note"></p>
+              </div>
+            </div>
+          </div>
+
+          <p id="pack-pakt-hint" class="pack-hint-line">
             提示：FEC 会额外写入校验砖，归档体积会随档位上升。轻量/均衡按每个连续数据段自动均分条带（k≤64）并覆盖尾砖；单个数据段不足 4 个数据砖时无法建条带，整包没有可建条带的数据段时 Pakt 会返回 E_ARG 且不会留下坏包。高冗余 4:2 仅作高级选项，校验数据约为已压缩数据的 50%，体积代价明显。
           </p>
-          <p class="pack-hint-line">
+          <p id="pack-pakt-hint2" class="pack-hint-line">
             Pakt 1.0：PaktLZ 与 XZ 遇到压不动的大块数据会自动回退为存储帧（STORE），不会比原文件膨胀（不含 FEC 校验砖）；「XZ 压缩档位」在压缩方式选 XZ 或开启逐块自动竞争时生效。
           </p>
         </section>
-
         <div id="pack-modal-error" class="pack-modal-error hidden" role="alert"></div>
 
         <div class="modal-actions">
@@ -544,13 +649,30 @@
       </div>
     </div>
 
-    <div id="changelog-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="changelog-modal-title">
+        <div id="conflict-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="conflict-modal-title">
+      <div class="modal-card conflict-card">
+        <div class="modal-head">
+          <h2 id="conflict-modal-title" class="modal-title">目标文件夹已有同名文件</h2>
+        </div>
+        <div id="conflict-body" class="conflict-body"></div>
+        <div id="conflict-error" class="pack-modal-error hidden" role="alert"></div>
+        <div class="modal-actions">
+          <p class="modal-hint">「跳过同名」只提取不冲突的成员；「覆盖并备份」会先把同名的原文件改名备份，再写入新文件。</p>
+          <div class="modal-actions-btns">
+            <button id="conflict-cancel-btn" class="btn" type="button">取消提取</button>
+            <button id="conflict-skip-btn" class="btn" type="button">跳过同名</button>
+            <button id="conflict-overwrite-btn" class="btn btn-primary" type="button">覆盖并备份</button>
+          </div>
+        </div>
+      </div>
+    </div>
+<div id="changelog-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="changelog-modal-title">
       <div class="modal-card changelog-card">
         <div class="changelog-head">
           <div class="changelog-head-main">
             <h2 id="changelog-modal-title" class="changelog-title">版本与更新日志</h2>
             <div class="changelog-subbar">
-              <span id="changelog-current-version" class="changelog-current-version">当前 v0.1.0-preview.2</span>
+              <span id="changelog-current-version" class="changelog-current-version">当前 v0.1.0-preview.3</span>
               <span id="changelog-source-badge" class="changelog-source-badge" data-source="bundled">随包内置</span>
               <span id="changelog-channel-text" class="changelog-channel-text">编译进程序的离线快照</span>
             </div>
@@ -599,85 +721,158 @@
           </button>
         </div>
 
-        <section class="pref-section" aria-labelledby="assoc-section-title">
-          <div class="pref-section-head">
-            <h3 id="assoc-section-title" class="pref-section-title">文件默认打开方式</h3>
-            <span class="pref-tag">仅当前用户 · 免管理员权限</span>
-          </div>
-          <p class="pref-desc">
-            仅修改当前用户（HKCU）的文件关联，不写入受系统保护的 UserChoice 哈希项。每次操作后都会核对系统实际关联结果。
-          </p>
+        <div class="settings-layout">
+          <nav class="settings-side" aria-label="设置分类" role="tablist" aria-orientation="vertical">
+            <button class="settings-nav-item is-active" type="button" role="tab" id="settings-tab-appearance" aria-selected="true" aria-controls="settings-panel-appearance" data-settings-tab="appearance">
+              <span class="settings-nav-title">外观与效果</span>
+              <span class="settings-nav-sub">主题、光影与性能</span>
+            </button>
+            <button class="settings-nav-item" type="button" role="tab" id="settings-tab-assoc" aria-selected="false" aria-controls="settings-panel-assoc" data-settings-tab="assoc">
+              <span class="settings-nav-title">文件关联</span>
+              <span class="settings-nav-sub">默认打开方式</span>
+            </button>
+            <button class="settings-nav-item" type="button" role="tab" id="settings-tab-network" aria-selected="false" aria-controls="settings-panel-network" data-settings-tab="network">
+              <span class="settings-nav-title">网络与更新</span>
+              <span class="settings-nav-sub">更新源与镜像</span>
+            </button>
+          </nav>
 
-          <div class="assoc-card">
-            <div class="assoc-row-main">
-              <div class="assoc-ext-info">
-                <span class="assoc-ext-name">.pakt</span>
-                <span class="assoc-ext-label">Pakt 自包含归档（当前支持）</span>
-              </div>
-              <span id="assoc-pakt-badge" class="pref-badge" data-tone="neutral">正在读取…</span>
+          <div class="settings-panels">
+            <div class="settings-panel is-active" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-panel="appearance">
+              <section class="pref-section">
+                <div class="pref-section-head">
+                  <h3 class="pref-section-title">主题</h3>
+                  <span class="pref-tag">即时生效</span>
+                </div>
+                <p class="pref-desc">选择界面配色。跟随系统会随 Windows 深浅色模式自动切换。</p>
+                <div class="settings-choice-grid" role="radiogroup" aria-label="主题模式">
+                  <label class="settings-choice">
+                    <input type="radio" name="settings-theme-mode" value="system" />
+                    <span class="settings-choice-body">
+                      <span class="settings-choice-title">跟随系统</span>
+                      <span class="settings-choice-desc">随系统深浅色自动切换</span>
+                    </span>
+                  </label>
+                  <label class="settings-choice">
+                    <input type="radio" name="settings-theme-mode" value="light" />
+                    <span class="settings-choice-body">
+                      <span class="settings-choice-title">浅色</span>
+                      <span class="settings-choice-desc">亮色界面，适合明亮环境</span>
+                    </span>
+                  </label>
+                  <label class="settings-choice">
+                    <input type="radio" name="settings-theme-mode" value="dark" />
+                    <span class="settings-choice-body">
+                      <span class="settings-choice-title">深色</span>
+                      <span class="settings-choice-desc">暗色界面，适合夜间使用</span>
+                    </span>
+                  </label>
+                </div>
+              </section>
+
+              <section class="pref-section">
+                <div class="pref-section-head">
+                  <h3 class="pref-section-title">视觉效果</h3>
+                  <span class="pref-tag">按设备性能自适应</span>
+                </div>
+                <p class="pref-desc">控制毛玻璃、光效与动态过渡。自动模式会检测是否处于软件渲染环境（如无显卡虚拟机），命中时自动切换精简。</p>
+                <div class="settings-choice-grid" role="radiogroup" aria-label="视觉效果模式">
+                  <label class="settings-choice">
+                    <input type="radio" name="settings-effects-mode" value="auto" />
+                    <span class="settings-choice-body">
+                      <span class="settings-choice-title">自动（推荐）</span>
+                      <span class="settings-choice-desc">检测到软件渲染时自动精简</span>
+                    </span>
+                  </label>
+                  <label class="settings-choice">
+                    <input type="radio" name="settings-effects-mode" value="full" />
+                    <span class="settings-choice-body">
+                      <span class="settings-choice-title">完整效果</span>
+                      <span class="settings-choice-desc">保留全部光影、模糊与过渡</span>
+                    </span>
+                  </label>
+                  <label class="settings-choice">
+                    <input type="radio" name="settings-effects-mode" value="lite" />
+                    <span class="settings-choice-body">
+                      <span class="settings-choice-title">精简模式</span>
+                      <span class="settings-choice-desc">关闭模糊与动态光效，适合虚拟机</span>
+                    </span>
+                  </label>
+                </div>
+                <p class="pref-privacy-note">当前生效：<strong id="settings-effects-status">完整效果</strong>。</p>
+              </section>
             </div>
-            <p id="assoc-pakt-detail" class="assoc-detail">正在查询系统当前默认程序…</p>
 
-            <div class="assoc-actions">
-              <button id="assoc-set-default-btn" class="btn btn-small btn-primary" type="button">设为默认</button>
-              <button id="assoc-remove-default-btn" class="btn btn-small" type="button">恢复默认</button>
-              <button id="assoc-system-choice-btn" class="btn btn-small" type="button" title="调用 Windows 系统默认打开方式选择窗口">系统选择窗口…</button>
-              <button id="assoc-ms-settings-btn" class="btn btn-small btn-ghost" type="button" title="打开 Windows 设置中的「默认应用」页面（Windows 10/11 通用兜底）">默认应用页</button>
+            <div class="settings-panel" id="settings-panel-assoc" role="tabpanel" aria-labelledby="settings-tab-assoc" data-settings-panel="assoc">
+              <section class="pref-section" aria-labelledby="assoc-section-title">
+                <div class="pref-section-head">
+                  <h3 id="assoc-section-title" class="pref-section-title">文件默认打开方式</h3>
+                  <span class="pref-tag">仅当前用户 · 免管理员权限</span>
+                </div>
+                <p class="pref-desc">为 Opakt 当前支持的全部归档格式设置默认打开方式。仅修改当前用户（HKCU）的文件关联，不写入受系统保护的 UserChoice 哈希项；每次操作后都会核对系统实际关联结果。</p>
+
+                <div class="assoc-toolbar">
+                  <span id="assoc-summary" class="assoc-summary">正在读取当前关联状态…</span>
+                  <label class="assoc-check-row" for="assoc-openwith-check">
+                    <input id="assoc-openwith-check" type="checkbox" />
+                    <span>在右键菜单「打开方式」列表中包含 Opakt（全部支持格式）</span>
+                  </label>
+                </div>
+
+                <div id="assoc-format-list" class="assoc-format-list" role="list" aria-live="polite">
+                  <div class="assoc-loading">正在查询系统当前默认程序…</div>
+                </div>
+
+                <div class="assoc-global-actions">
+                  <button id="assoc-ms-settings-btn" class="btn btn-small btn-ghost" type="button" title="打开 Windows 设置中的「默认应用」页面（Windows 10/11 通用兜底）">Windows 默认应用页</button>
+                  <span class="assoc-hint">复合后缀（如 .tar.gz）在资源管理器中可能按末段识别；若双击未生效，可用对应行的「系统选择窗口…」或右键「打开方式」指定。</span>
+                </div>
+
+                <div id="assoc-feedback" class="pref-feedback hidden" data-kind="info" role="status" aria-live="polite"></div>
+              </section>
             </div>
 
-            <label class="assoc-check-row" for="assoc-openwith-check">
-              <input id="assoc-openwith-check" type="checkbox" />
-              <span>在右键菜单「打开方式」列表中包含 Opakt</span>
-            </label>
+            <div class="settings-panel" id="settings-panel-network" role="tabpanel" aria-labelledby="settings-tab-network" data-settings-panel="network">
+              <section class="pref-section" aria-labelledby="network-section-title">
+                <div class="pref-section-head">
+                  <h3 id="network-section-title" class="pref-section-title">网络与更新源</h3>
+                  <span class="pref-tag">仅手动联网</span>
+                </div>
+                <p class="pref-desc">同时作用于「更新日志 → 联网同步」与「关于 → 检查更新」。程序不会后台自动联网，只有点击同步/检查按钮时才发起请求。</p>
+
+                <div class="net-options" role="radiogroup" aria-label="更新网络源策略">
+                  <label class="net-option" data-mode="auto">
+                    <input type="radio" name="network-mode" value="auto" id="net-mode-auto" />
+                    <span class="net-option-body">
+                      <span class="net-option-title">自动选择（推荐）</span>
+                      <span class="net-option-desc">优先 GitHub 官方接口，超时、连接重置或限流时自动切换国内加速镜像与公开网页源。</span>
+                    </span>
+                  </label>
+                  <label class="net-option" data-mode="mirror">
+                    <input type="radio" name="network-mode" value="mirror" id="net-mode-mirror" />
+                    <span class="net-option-body">
+                      <span class="net-option-title">加速镜像优先</span>
+                      <span class="net-option-desc">优先经国内加速镜像访问，镜像不可用时回退官方源。适合 GitHub 直连困难或经常被重置的网络。</span>
+                    </span>
+                  </label>
+                  <label class="net-option" data-mode="official">
+                    <input type="radio" name="network-mode" value="official" id="net-mode-official" />
+                    <span class="net-option-body">
+                      <span class="net-option-title">仅 GitHub 官方直连</span>
+                      <span class="net-option-desc">只访问 github.com 与 api.github.com，不使用第三方镜像。适合已开启代理或 VPN 的环境。</span>
+                    </span>
+                  </label>
+                </div>
+
+                <p class="pref-privacy-note">
+                  加速镜像为公共服务 <code>gh-proxy.com</code>（仅转发公开的版本接口与发布页请求，不接触你的本地文件、归档内容或口令）。
+                  当前生效策略：<strong id="net-mode-current-label">自动选择</strong>。
+                </p>
+                <div id="net-mode-feedback" class="pref-feedback hidden" data-kind="info" role="status" aria-live="polite"></div>
+              </section>
+            </div>
           </div>
-
-          <div id="assoc-feedback" class="pref-feedback hidden" data-kind="info" role="status" aria-live="polite"></div>
-
-          <div class="assoc-planned-block">
-            <div class="assoc-planned-head">其他格式（多格式读取支持开发中，暂不可设为默认）</div>
-            <div id="assoc-planned-list" class="assoc-planned-list"></div>
-          </div>
-        </section>
-
-        <section class="pref-section" aria-labelledby="network-section-title">
-          <div class="pref-section-head">
-            <h3 id="network-section-title" class="pref-section-title">网络与更新源</h3>
-            <span class="pref-tag">仅手动联网</span>
-          </div>
-          <p class="pref-desc">
-            同时作用于「更新日志 → 联网同步」与「关于 → 检查更新」。程序不会后台自动联网，只有点击同步/检查按钮时才发起请求。
-          </p>
-
-          <div class="net-options" role="radiogroup" aria-label="更新网络源策略">
-            <label class="net-option" data-mode="auto">
-              <input type="radio" name="network-mode" value="auto" id="net-mode-auto" />
-              <span class="net-option-body">
-                <span class="net-option-title">自动选择（推荐）</span>
-                <span class="net-option-desc">优先 GitHub 官方接口，超时、连接重置或限流时自动切换国内加速镜像与公开网页源。</span>
-              </span>
-            </label>
-            <label class="net-option" data-mode="mirror">
-              <input type="radio" name="network-mode" value="mirror" id="net-mode-mirror" />
-              <span class="net-option-body">
-                <span class="net-option-title">加速镜像优先</span>
-                <span class="net-option-desc">优先经国内加速镜像访问，镜像不可用时回退官方源。适合 GitHub 直连困难或经常被重置的网络。</span>
-              </span>
-            </label>
-            <label class="net-option" data-mode="official">
-              <input type="radio" name="network-mode" value="official" id="net-mode-official" />
-              <span class="net-option-body">
-                <span class="net-option-title">仅 GitHub 官方直连</span>
-                <span class="net-option-desc">只访问 github.com 与 api.github.com，不使用第三方镜像。适合已开启代理或 VPN 的环境。</span>
-              </span>
-            </label>
-          </div>
-
-          <p class="pref-privacy-note">
-            加速镜像为公共服务 <code>gh-proxy.com</code>（仅转发公开的版本接口与发布页请求，不接触你的本地文件、归档内容或口令）。
-            当前生效策略：<strong id="net-mode-current-label">自动选择</strong>。
-          </p>
-          <div id="net-mode-feedback" class="pref-feedback hidden" data-kind="info" role="status" aria-live="polite"></div>
-        </section>
+        </div>
       </div>
     </div>
 
@@ -756,11 +951,11 @@
             </div>
             <div class="about-meta-row">
               <dt>当前支持</dt>
-              <dd>读取与打包 .pakt；ZIP / 7z / RAR 等多格式支持开发中</dd>
+              <dd>读取、校验、提取与新建 Pakt / ZIP / 7z / TAR 家族；RAR 仅支持只读浏览、校验与提取</dd>
             </div>
             <div class="about-meta-row">
               <dt>接口 / 内核</dt>
-              <dd><span id="about-api-version">p0c-v1</span> · pakt-engine 0.0.0-preview.2</dd>
+              <dd><span id="about-api-version">p0d-v1</span> · pakt-engine 1.0.1</dd>
             </div>
             <div class="about-meta-row">
               <dt>开源许可</dt>

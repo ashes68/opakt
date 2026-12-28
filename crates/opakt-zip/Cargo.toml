@@ -1,0 +1,15 @@
+[package]
+name = "opakt-zip"
+description = "Opakt ZIP archive adapter built on the audited safety pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+opakt-archive-core = { path = "../opakt-archive-core" }
+zip = { workspace = true }
+zeroize = { workspace = true }
+crc32fast = { workspace = true }
+encoding_rs = { workspace = true }

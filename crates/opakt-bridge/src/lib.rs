@@ -16,16 +16,119 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 pub mod changelog;
+mod multiformat;
 
-pub const BRIDGE_API_VERSION: &str = "p0c-v1";
+pub use multiformat::*;
+
+pub const BRIDGE_API_VERSION: &str = "p0d-v1";
 pub const PRODUCT_NAME: &str = "Opakt";
-pub const PHASE_NAME: &str = "P0-C";
+pub const PHASE_NAME: &str = "P0-D";
 pub const OPERATION_EVENT_NAME: &str = "opakt-operation";
+
+// 规范格式 ID（全链路唯一标识，与 opakt-archive-core 及设计文档 §1.1 一致）。
+pub const FORMAT_ID_PAKT: &str = "pakt";
+pub const FORMAT_ID_ZIP: &str = "zip";
+pub const FORMAT_ID_TAR: &str = "tar";
+pub const FORMAT_ID_TAR_GZ: &str = "tar.gz";
+pub const FORMAT_ID_TAR_XZ: &str = "tar.xz";
+pub const FORMAT_ID_TAR_ZST: &str = "tar.zst";
+pub const FORMAT_ID_TAR_BZ2: &str = "tar.bz2";
+pub const FORMAT_ID_SEVENZ: &str = "7z";
+pub const FORMAT_ID_RAR: &str = "rar";
+pub const FORMAT_IDS: &[&str] = &[
+    FORMAT_ID_PAKT,
+    FORMAT_ID_ZIP,
+    FORMAT_ID_TAR,
+    FORMAT_ID_TAR_GZ,
+    FORMAT_ID_TAR_XZ,
+    FORMAT_ID_TAR_ZST,
+    FORMAT_ID_TAR_BZ2,
+    FORMAT_ID_SEVENZ,
+    FORMAT_ID_RAR,
+];
+
+// 统一错误码白名单（契约稳定字符串）。
+pub const ERR_UNSUPPORTED_FORMAT: &str = "unsupported_format";
+pub const ERR_UNSUPPORTED_SINGLE_STREAM: &str = "unsupported_single_stream_compression";
+pub const ERR_PASSWORD_REQUIRED: &str = "password_required";
+pub const ERR_WRONG_PASSWORD: &str = "wrong_password";
+pub const ERR_LEGACY_ENCRYPTION_WEAK: &str = "legacy_encryption_weak";
+pub const ERR_CORRUPTED_DATA: &str = "corrupted_data";
+pub const ERR_INCOMPLETE_ARCHIVE: &str = "incomplete_archive";
+pub const ERR_KDF_TOO_EXPENSIVE: &str = "kdf_too_expensive";
+pub const ERR_MEMORY_LIMIT_EXCEEDED: &str = "memory_limit_exceeded";
+pub const ERR_QUOTA_EXCEEDED: &str = "quota_exceeded";
+pub const ERR_PATH_REJECTED: &str = "path_rejected";
+pub const ERR_NAME_COLLISION: &str = "name_collision";
+pub const ERR_FILE_DIR_CONFLICT: &str = "file_dir_conflict";
+pub const ERR_REPARSE_ESCAPE_BLOCKED: &str = "reparse_escape_blocked";
+pub const ERR_EXISTS_NO_OVERWRITE: &str = "exists_no_overwrite";
+pub const ERR_TARGET_CONFLICTS: &str = "target_conflicts";
+pub const ERR_RECOVERY_BACKUP_PRESERVED: &str = "recovery_backup_preserved";
+pub const ERR_INSUFFICIENT_DISK_SPACE: &str = "insufficient_disk_space";
+pub const ERR_PACK_EXISTS: &str = "pack_exists_error";
+pub const ERR_PASSWORD_UNSUPPORTED_BY_FORMAT: &str = "password_unsupported_by_format";
+pub const ERR_CANCELLED: &str = "cancelled";
+pub const ERR_INVALID_REQUEST: &str = "invalid_request";
+pub const ERR_IO_ERROR_LOWER: &str = "io_error";
+pub const ERR_INTERNAL_LOWER: &str = "internal";
+// Pakt 旗舰路径保留的历史大写错误码（p0c-v1 兼容）。
+pub const ERR_INTERNAL_ERROR: &str = "INTERNAL_ERROR";
+pub const ERR_IO_ERROR: &str = "IO_ERROR";
+pub const ERR_INVALID_SELECTION: &str = "INVALID_SELECTION";
+pub const ERR_SELECTION_NOT_FOUND: &str = "SELECTION_NOT_FOUND";
+pub const ERR_INVALID_DESTINATION: &str = "INVALID_DESTINATION";
+pub const ERR_INVALID_OUTPUT: &str = "INVALID_OUTPUT";
+pub const ERR_INVALID_REQUEST_UPPER: &str = "INVALID_REQUEST";
+pub const ERR_CANCELLED_UPPER: &str = "CANCELLED";
+pub const ERR_PAKT_ERROR: &str = "PAKT_ERROR";
+pub const ERR_INVALID_EXTERNAL_URL: &str = "INVALID_EXTERNAL_URL";
+pub const ERR_OPEN_EXTERNAL_FAILED: &str = "OPEN_EXTERNAL_FAILED";
+
+/// 全部合法 `BridgeError.code` 取值（契约测试据此校验映射输出不越界）。
+pub const ERROR_CODE_WHITELIST: &[&str] = &[
+    ERR_UNSUPPORTED_FORMAT,
+    ERR_UNSUPPORTED_SINGLE_STREAM,
+    ERR_PASSWORD_REQUIRED,
+    ERR_WRONG_PASSWORD,
+    ERR_LEGACY_ENCRYPTION_WEAK,
+    ERR_CORRUPTED_DATA,
+    ERR_INCOMPLETE_ARCHIVE,
+    ERR_KDF_TOO_EXPENSIVE,
+    ERR_MEMORY_LIMIT_EXCEEDED,
+    ERR_QUOTA_EXCEEDED,
+    ERR_PATH_REJECTED,
+    ERR_NAME_COLLISION,
+    ERR_FILE_DIR_CONFLICT,
+    ERR_REPARSE_ESCAPE_BLOCKED,
+    ERR_EXISTS_NO_OVERWRITE,
+    ERR_TARGET_CONFLICTS,
+    ERR_RECOVERY_BACKUP_PRESERVED,
+    ERR_INSUFFICIENT_DISK_SPACE,
+    ERR_PACK_EXISTS,
+    ERR_PASSWORD_UNSUPPORTED_BY_FORMAT,
+    ERR_CANCELLED,
+    ERR_INVALID_REQUEST,
+    ERR_IO_ERROR_LOWER,
+    ERR_INTERNAL_LOWER,
+    ERR_INTERNAL_ERROR,
+    ERR_IO_ERROR,
+    ERR_INVALID_SELECTION,
+    ERR_SELECTION_NOT_FOUND,
+    ERR_INVALID_DESTINATION,
+    ERR_INVALID_OUTPUT,
+    ERR_INVALID_REQUEST_UPPER,
+    ERR_CANCELLED_UPPER,
+    ERR_PAKT_ERROR,
+    ERR_INVALID_EXTERNAL_URL,
+    ERR_OPEN_EXTERNAL_FAILED,
+];
 
 // ---------------------------------------------------------------------------
 // Wire DTOs (camelCase JSON)
@@ -42,6 +145,8 @@ pub struct FormatCapabilityDto {
     pub verify: bool,
     pub extract_member: bool,
     pub notes: String,
+    /// 驱动前端新建表单与详情徽标的能力矩阵。
+    pub capabilities_matrix: FormatCapabilityMatrixDto,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -112,6 +217,12 @@ pub struct ArchiveEntryDto {
     pub mode_raw: u16,
     pub mtime_unix_ms: Option<i64>,
     pub has_content_hash: bool,
+    /// 该条目内容是否加密（ZIP/7z 条目级；Pakt 由整包加密决定，条目级恒 false）。
+    #[serde(default)]
+    pub encrypted: bool,
+    /// 压缩方法标签（如 "Deflate"、"LZMA2"）；未知时为 None。
+    #[serde(default)]
+    pub method: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -406,6 +517,9 @@ pub struct BridgeError {
     pub pakt_code: Option<u8>,
     pub pakt_name: Option<String>,
     pub message: String,
+    /// 仅 `target_conflicts`：包内脱敏相对路径清单（不含宿主绝对路径）。
+    #[serde(default)]
+    pub conflict_rel_paths: Vec<String>,
 }
 
 impl BridgeError {
@@ -415,6 +529,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "内部状态异常，请重试；若持续出现请重启 Opakt。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -424,6 +539,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "文件读写失败，请确认归档与目标位置均可访问，并检查磁盘空间。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -433,6 +549,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "所选项目不是可读取的普通文件。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -442,6 +559,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "该文件选择已失效，请重新选择归档。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -451,6 +569,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "目标位置不是可用的普通文件夹，请重新选择。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -460,6 +579,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "请求参数无效。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -470,6 +590,7 @@ impl BridgeError {
             pakt_name: None,
             message: "提取参数无效：所选成员必须为归档中存在的普通文件且不能重复，目标位置也必须仍是可用文件夹。"
                 .to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -479,6 +600,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "操作已取消。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -488,6 +610,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: message.to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -498,6 +621,19 @@ impl BridgeError {
             pakt_name: Some("E_PATH".to_string()),
             message: "目标文件已存在，不会覆盖已有文件。请换一个新的文件名，或先自行移走原文件。"
                 .to_string(),
+            conflict_rel_paths: Vec::new(),
+        }
+    }
+
+    /// 多格式新建路径的目标已存在错误（p0d-v1 稳定小写 code）。
+    pub fn pack_exists() -> Self {
+        Self {
+            code: ERR_PACK_EXISTS.to_string(),
+            pakt_code: Some(opakt_pakt::e_path_pakt_code()),
+            pakt_name: Some("E_PATH".to_string()),
+            message: "目标文件已存在，不会覆盖已有文件。请换一个新的文件名，或先自行移走原文件。"
+                .to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -509,6 +645,7 @@ impl BridgeError {
             message:
                 "所选项目不是可读取的文件或文件夹（不支持符号链接与非 UTF-8 文件名），请重新选择。"
                     .to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 
@@ -518,6 +655,7 @@ impl BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "保存位置已失效或目录不可写，请重新选择输出位置。".to_string(),
+            conflict_rel_paths: Vec::new(),
         }
     }
 }
@@ -551,6 +689,7 @@ impl From<PaktFailure> for BridgeError {
                     pakt_code,
                     pakt_name: Some(pakt_name),
                     message,
+                    conflict_rel_paths: Vec::new(),
                 }
             }
         }
@@ -594,6 +733,8 @@ struct ServiceState {
     pack_sources: HashMap<String, PackSource>,
     pack_outputs: HashMap<String, PathBuf>,
     operations: HashMap<String, CancelToken>,
+    /// 多格式适配器的合作式取消旗标（与 Pakt CancelToken 并行登记）。
+    cancel_flags: HashMap<String, Arc<AtomicBool>>,
     next_selection: u64,
     next_destination: u64,
     next_pack_source: u64,
@@ -611,6 +752,7 @@ impl Drop for ActiveOperationGuard<'_> {
     fn drop(&mut self) {
         if let Ok(mut state) = self.state.lock() {
             state.operations.remove(&self.operation_id);
+            state.cancel_flags.remove(&self.operation_id);
         }
     }
 }
@@ -619,6 +761,7 @@ impl Drop for ActiveOperationGuard<'_> {
 /// destination folders; callers only ever receive opaque ids.
 pub struct OpaktService {
     state: Mutex<ServiceState>,
+    sessions: multiformat::SessionRegistry,
 }
 
 impl Default for OpaktService {
@@ -640,6 +783,7 @@ impl OpaktService {
                 pack_sources: HashMap::new(),
                 pack_outputs: HashMap::new(),
                 operations: HashMap::new(),
+                cancel_flags: HashMap::new(),
                 next_selection: 0,
                 next_destination: 0,
                 next_pack_source: 0,
@@ -647,33 +791,12 @@ impl OpaktService {
                 next_operation: 0,
                 salt,
             }),
+            sessions: multiformat::SessionRegistry::new(),
         }
     }
 
     pub fn capabilities(&self) -> CapabilitiesDto {
-        CapabilitiesDto {
-            api_version: BRIDGE_API_VERSION.to_string(),
-            phase: PHASE_NAME.to_string(),
-            product: PRODUCT_NAME.to_string(),
-            offline_only: true,
-            formats: vec![FormatCapabilityDto {
-                id: "pakt".to_string(),
-                label: opakt_pakt::FORMAT_LABEL.to_string(),
-                read: true,
-                write: true,
-                list: true,
-                verify: true,
-                extract_member: true,
-                notes: "pakt-engine 1.0.1；支持明文与口令加密；支持 XZ 三档、PaktLZ/XZ 压不动自动 STORE 回退与设备自适应并发；校验、提取与新建压缩包均带进度和取消"
-                    .to_string(),
-            }],
-            credentials: vec!["plaintext".to_string(), "password".to_string()],
-            notes: vec![
-                "支持新建 .pakt 压缩包（新建独立文件，不修改也不覆盖已有文件）".to_string(),
-                "提取不覆盖目标已有成员；取消时已提交成员保留，未完成单文件不落盘".to_string(),
-                "签名指纹不等于发布者身份可信".to_string(),
-            ],
-        }
+        multiformat::build_capabilities()
     }
 
     /// Register a path returned by the backend-owned native picker. The front
@@ -888,8 +1011,11 @@ impl OpaktService {
             return Err(BridgeError::invalid_request());
         }
         let state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        if let Some(flag) = state.cancel_flags.get(operation_id) {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let Some(token) = state.operations.get(operation_id) else {
-            return Ok(false);
+            return Ok(state.cancel_flags.contains_key(operation_id));
         };
         token.cancel();
         Ok(true)
@@ -902,6 +1028,16 @@ impl OpaktService {
             .operations
             .insert(operation_id.to_string(), token.clone());
         Ok(token)
+    }
+
+    /// 为多格式操作登记合作式取消旗标。
+    fn register_cancel_flag(&self, operation_id: &str) -> Result<Arc<AtomicBool>, BridgeError> {
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut state = self.state.lock().map_err(|_| BridgeError::internal())?;
+        state
+            .cancel_flags
+            .insert(operation_id.to_string(), flag.clone());
+        Ok(flag)
     }
 
     fn resolve_destination(&self, destination_id: &str) -> Result<PathBuf, BridgeError> {
@@ -992,6 +1128,46 @@ impl OpaktService {
         if !has_pakt_ext {
             path.set_extension("pakt");
         }
+        self.register_pack_output_exact(path, true)
+    }
+
+    /// Register a pack output path without forcing the `.pakt` suffix; the
+    /// caller (unified multi-format create) has already resolved the suffix.
+    pub fn register_pack_output_for(
+        &self,
+        mut path: PathBuf,
+        format_id: &str,
+    ) -> Result<PackOutputDto, BridgeError> {
+        let ext = opakt_archive_core::capability_for(format_id)
+            .map(|cap| cap.default_extension)
+            .ok_or_else(|| BridgeError::invalid_pack_request("不支持的压缩格式。"))?;
+        // 规范扩展名 + 常见等价别名（用户已输入别名时保留其写法）。
+        let accepted: &[&str] = match format_id {
+            "tar.gz" => &[".tar.gz", ".tgz"],
+            "tar.xz" => &[".tar.xz", ".txz"],
+            "tar.zst" => &[".tar.zst", ".tzst"],
+            "tar.bz2" => &[".tar.bz2", ".tbz2", ".tbz"],
+            _ => &[],
+        };
+        let lower = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.to_ascii_lowercase())
+            .unwrap_or_default();
+        let has_ext = lower.ends_with(ext) || accepted.iter().any(|alias| lower.ends_with(alias));
+        if !has_ext {
+            let mut os = path.into_os_string();
+            os.push(ext);
+            path = PathBuf::from(os);
+        }
+        self.register_pack_output_exact(path, false)
+    }
+
+    fn register_pack_output_exact(
+        &self,
+        path: PathBuf,
+        legacy_pakt_code: bool,
+    ) -> Result<PackOutputDto, BridgeError> {
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -1002,7 +1178,11 @@ impl OpaktService {
             return Err(BridgeError::invalid_pack_output());
         }
         if path.exists() {
-            return Err(BridgeError::pack_exists_error());
+            return Err(if legacy_pakt_code {
+                BridgeError::pack_exists_error()
+            } else {
+                BridgeError::pack_exists()
+            });
         }
 
         let display_name = path
@@ -1267,6 +1447,7 @@ fn map_pack_failure(error: PaktFailure) -> BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "打包已取消，未生成压缩包文件，临时文件已清理。".to_string(),
+            conflict_rel_paths: Vec::new(),
         },
         PaktFailureKind::Argument => BridgeError::invalid_pack_request(
             "打包参数无效：请检查源文件列表和纠错保护（FEC）参数设置。",
@@ -1276,6 +1457,7 @@ fn map_pack_failure(error: PaktFailure) -> BridgeError {
             pakt_code: None,
             pakt_name: None,
             message: "源文件已不存在或不可读取，请检查待打包列表后重试。".to_string(),
+            conflict_rel_paths: Vec::new(),
         },
         PaktFailureKind::Io => BridgeError {
             code: "IO_ERROR".to_string(),
@@ -1283,6 +1465,7 @@ fn map_pack_failure(error: PaktFailure) -> BridgeError {
             pakt_name: None,
             message: "读写源文件或写入目标位置失败，请检查文件是否被占用、目录权限与磁盘剩余空间。"
                 .to_string(),
+            conflict_rel_paths: Vec::new(),
         },
         PaktFailureKind::Protocol => match pakt_name {
             Some("E_PATH") => BridgeError {
@@ -1290,12 +1473,14 @@ fn map_pack_failure(error: PaktFailure) -> BridgeError {
                 pakt_code: Some(opakt_pakt::e_path_pakt_code()),
                 pakt_name: Some("E_PATH".to_string()),
                 message: "目标文件已存在，或源路径含符号链接、非法字符、重名碰撞。不会覆盖已有文件，请检查后重试（E_PATH）。".to_string(),
+                conflict_rel_paths: Vec::new(),
             },
             Some("E_ARG") => BridgeError {
                 code: "PAKT_ERROR".to_string(),
                 pakt_code: Some(opakt_pakt::e_arg_pakt_code()),
                 pakt_name: Some("E_ARG".to_string()),
                 message: "Pakt 参数检查未通过：若启用了纠错保护（FEC），数据块可能不足以凑满一个完整条带，请换用轻量/均衡档、关闭 FEC 或增加文件量（E_ARG）。".to_string(),
+                conflict_rel_paths: Vec::new(),
             },
             _ => error.into(),
         },
@@ -1400,6 +1585,8 @@ fn opened_dto(operation_id: String, opened: OpenedArchive) -> OpenArchiveDto {
             mode_raw: entry.mode,
             mtime_unix_ms: mtime_to_unix_ms(entry.mtime_ns),
             has_content_hash: entry.has_content_hash,
+            encrypted: false,
+            method: None,
         })
         .collect();
     OpenArchiveDto {

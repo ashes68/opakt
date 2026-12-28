@@ -468,7 +468,7 @@ export async function setupChangelog(): Promise<void> {
     return;
   }
 
-  let appVersion = "0.1.0-preview.2";
+  let appVersion = "0.1.0-preview.3";
   let snapshot: ChangelogSnapshot | null = null;
   let selectedVersion: string | null = null;
   let modalOpen = false;

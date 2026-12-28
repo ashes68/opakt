@@ -234,99 +234,161 @@ console.log("\n[A] 入口排版与初始零自动联网");
 console.log("\n[B] 设置页：文件关联真实状态、HKCU 写入与白名单防护");
 await evaluate(`document.getElementById("settings-open-btn").click()`);
 await waitFor(
-  `!document.getElementById("settings-modal").classList.contains("hidden") && document.getElementById("assoc-pakt-badge").textContent !== "正在读取…"`,
+  `!document.getElementById("settings-modal").classList.contains("hidden") && document.querySelectorAll("#assoc-format-list .assoc-format-row").length >= 14 && document.getElementById("assoc-pakt-badge").textContent !== "正在读取…"`,
   "settings dialog opened and association state loaded",
 );
 {
+  await evaluate(`document.getElementById("settings-tab-assoc").click()`);
+  await waitFor(
+    `document.getElementById("settings-panel-assoc").classList.contains("is-active") && document.getElementById("settings-tab-assoc").getAttribute("aria-selected") === "true"`,
+    "settings left nav switches to file association panel",
+  );
   const info = await evaluate(`(() => {
-    const chips = Array.from(document.querySelectorAll("#assoc-planned-list .assoc-planned-chip"));
+    const rows = Array.from(document.querySelectorAll("#assoc-format-list .assoc-format-row"));
     return {
-      chipTexts: chips.map(c => c.textContent.trim()),
-      allDisabledChips: chips.every(c => c.getAttribute("aria-disabled") === "true"),
-      chipButtons: document.querySelectorAll("#assoc-planned-list button").length,
+      exts: rows.map(r => r.dataset.ext),
+      buttons: rows.map(r => r.querySelectorAll("button").length),
+      plannedChips: document.querySelectorAll(".assoc-planned-chip").length,
       badge: document.getElementById("assoc-pakt-badge").textContent,
       openWithChecked: document.getElementById("assoc-openwith-check").checked,
     };
   })()`);
-  assert(info.chipTexts.length === 6 && info.allDisabledChips && info.chipButtons === 0, "规划格式（zip/7z/rar/tar/gz/tar.gz）以禁用胶囊展示且无关联按钮");
+  const expectedExts = ["pakt", "zip", "7z", "rar", "tar", "tar.gz", "tgz", "tar.xz", "txz", "tar.zst", "tzst", "tar.bz2", "tbz2", "tbz"];
+  assert(
+    expectedExts.every((ext) => info.exts.includes(ext)) && info.exts.length === expectedExts.length,
+    `文件关联列表展示全部 14 种支持格式（实际：${info.exts.join(",")}）`,
+  );
+  assert(
+    info.buttons.every((n) => n === 3) && info.plannedChips === 0,
+    "每个格式行提供设为默认/恢复默认/系统选择窗口操作，旧的禁用规划胶囊已移除",
+  );
+  const overview = await evaluate(`window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_overview")`);
+  assert(overview.planned.length === 0 && overview.supported.length === 14, "后端 overview 返回 14 种支持格式且 planned 为空");
   console.log(`  INFO  当前 .pakt 关联状态：${info.badge}，OpenWith 列出=${info.openWithChecked}`);
 
-  // Toggle OpenWithProgids via real checkbox click and verify backend state.
-  const initialChecked = info.openWithChecked;
+  // Toggle OpenWithProgids globally via checkbox click and verify backend state.
+  const initialOpenWith = Object.fromEntries(overview.supported.map((i) => [i.ext, i.openWithListed]));
+  const target = !info.openWithChecked;
   await evaluate(`document.getElementById("assoc-openwith-check").click()`);
   await waitFor(
     `!document.getElementById("assoc-openwith-check").disabled && !document.getElementById("assoc-feedback").classList.contains("hidden")`,
     "OpenWith toggle applied",
+    15000,
   );
   const afterOverview = await evaluate(`window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_overview")`);
-  const afterItem = afterOverview.supported.find((i) => i.ext === "pakt");
-  assert(afterItem && afterItem.openWithListed !== initialChecked, "勾选/取消勾选「打开方式」后后端真实状态发生对应改变");
+  assert(
+    afterOverview.supported.every((i) => i.openWithListed === target),
+    `勾选/取消「打开方式」后全部格式后端状态统一为 ${target}`,
+  );
 
-  // Toggle back to restore pre-test OpenWith state.
-  await evaluate(`document.getElementById("assoc-openwith-check").click()`);
+  // Restore pre-test OpenWith state for every extension.
+  await evaluate(`(async () => {
+    const initial = ${JSON.stringify(initialOpenWith)};
+    for (const [ext, listed] of Object.entries(initial)) {
+      await window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_set_open_with", { ext, enabled: listed });
+    }
+  })()`);
+  await evaluate(`document.getElementById("settings-close-btn").click()`);
+  await waitFor(`document.getElementById("settings-modal").classList.contains("hidden")`, "settings closed after OpenWith restore");
+  await evaluate(`document.getElementById("settings-open-btn").click()`);
   await waitFor(
-    `!document.getElementById("assoc-openwith-check").disabled`,
-    "OpenWith restored",
+    `!document.getElementById("settings-modal").classList.contains("hidden") && document.getElementById("assoc-pakt-badge").textContent !== "正在读取…" && document.querySelectorAll("#assoc-format-list .assoc-format-row").length === 14`,
+    "settings reopened after OpenWith restore",
   );
   const restoredOverview = await evaluate(`window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_overview")`);
   const restoredItem = restoredOverview.supported.find((i) => i.ext === "pakt");
   const initialIsDefault = restoredItem.isDefault;
-  assert(restoredItem && restoredItem.openWithListed === initialChecked, "再次切换后恢复初始 OpenWith 状态");
-
-  // Whitelist negative assertions: non-whitelisted extensions must be rejected by backend.
-  const rejectedZip = await evaluate(
-    `window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_set_default", { ext: "zip" }).then(() => false, () => true)`,
+  assert(
+    restoredOverview.supported.every((i) => i.openWithListed === initialOpenWith[i.ext]),
+    "恢复后全部格式 OpenWith 状态回到初始值",
   );
+
+  // Whitelist negative assertions: non-whitelisted extensions must still be rejected by backend.
   const rejectedTraversal = await evaluate(
     `window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_set_default", { ext: "../evil" }).then(() => false, () => true)`,
   );
-  assert(rejectedZip && rejectedTraversal, "后端拒绝 .zip 与路径穿越扩展名的默认关联请求（即使绕过前端也不生效）");
+  const rejectedExe = await evaluate(
+    `window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_set_default", { ext: "exe" }).then(() => false, () => true)`,
+  );
+  assert(rejectedTraversal && rejectedExe, "后端拒绝路径穿越与非白名单扩展名的默认关联请求（即使绕过前端也不生效）");
 
-  // Real set_default (then remove_default), verifying honest outcome reporting.
-  await evaluate(`(() => {
-    const btn = document.getElementById("assoc-set-default-btn");
-    if (!btn.disabled) btn.click();
-  })()`);
-  await waitFor(
-    `!document.getElementById("assoc-set-default-btn").disabled || document.getElementById("assoc-pakt-badge").textContent === "已是默认打开方式" || !document.getElementById("assoc-feedback").classList.contains("hidden")`,
-    "set_default finished",
-  );
-  await sleep(400);
-  const afterSet = await evaluate(`window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_overview")`);
-  const setItem = afterSet.supported.find((i) => i.ext === "pakt");
-  const badgeAfterSet = await evaluate(`document.getElementById("assoc-pakt-badge").textContent`);
-  const fbAfterSet = await evaluate(`document.getElementById("assoc-feedback").textContent`);
-  assert(
-    (setItem.isDefault && badgeAfterSet === "已是默认打开方式") || (!setItem.isDefault && fbAfterSet.length > 0),
-    `设为默认结果诚实反映系统真实状态（isDefault=${setItem.isDefault}，徽标=${badgeAfterSet}）`,
-  );
-  console.log(`  INFO  设为默认反馈：${fbAfterSet}`);
+  // Real set_default / remove_default round-trip, starting from whatever state exists.
+  const paktIsDefault = async (expected) =>
+    evaluate(`window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_overview").then(o => o.supported.find(i => i.ext === "pakt").isDefault === ${expected})`);
+  if (initialIsDefault) {
+    // Initially default: remove first, then restore default.
+    await evaluate(`document.getElementById("assoc-remove-default-btn").click()`);
+    await waitFor(
+      `document.getElementById("assoc-pakt-badge").textContent === "未设为默认" && !document.getElementById("assoc-feedback").classList.contains("hidden")`,
+      "remove_default finished from default baseline",
+      15000,
+    );
+    const removedStillDefault = await paktIsDefault(true);
+    assert(
+      !removedStillDefault && (await evaluate(`document.getElementById("assoc-pakt-badge").textContent`)) === "未设为默认",
+      "恢复默认后系统真实状态为非默认且界面同步",
+    );
+    console.log(`  INFO  恢复默认反馈：${await evaluate(`document.getElementById("assoc-feedback").textContent`)}`);
 
-  // Restore default via button if enabled and wait for UI badge refresh to settle.
-  await evaluate(`(() => {
-    const btn = document.getElementById("assoc-remove-default-btn");
-    if (!btn.disabled) btn.click();
-  })()`);
-  await waitFor(
-    `(() => {
-      const btn = document.getElementById("assoc-remove-default-btn");
-      return !btn.disabled && document.getElementById("assoc-feedback").textContent.length > 0;
-    })()`,
-    "remove_default action finished",
-    10000,
-  );
-  await sleep(300);
-  const afterRemove = await evaluate(`window.__TAURI_INTERNALS__.invoke("opakt_file_assoc_overview")`);
-  const removedItem = afterRemove.supported.find((i) => i.ext === "pakt");
-  const badgeAfterRemove = await evaluate(`document.getElementById("assoc-pakt-badge").textContent`);
-  assert(removedItem.isDefault === initialIsDefault, `恢复默认后后端真实状态已复原（isDefault=${removedItem.isDefault}，徽标=${badgeAfterRemove}）`);
+    await waitFor(`!document.getElementById("assoc-set-default-btn").disabled`, "set_default button re-enabled after remove");
+    await evaluate(`document.getElementById("assoc-set-default-btn").click()`);
+    await waitFor(
+      `document.getElementById("assoc-pakt-badge").textContent === "已是默认打开方式" && !document.getElementById("assoc-feedback").classList.contains("hidden")`,
+      "set_default restored original default state",
+      15000,
+    );
+    const restoredDefault = await paktIsDefault(true);
+    assert(restoredDefault === true, "设为默认后系统真实状态已恢复为默认");
+    console.log(`  INFO  设为默认反馈：${await evaluate(`document.getElementById("assoc-feedback").textContent`)}`);
+  } else {
+    await evaluate(`document.getElementById("assoc-set-default-btn").click()`);
+    await waitFor(
+      `(!document.getElementById("assoc-set-default-btn").disabled || document.getElementById("assoc-pakt-badge").textContent === "已是默认打开方式") && !document.getElementById("assoc-feedback").classList.contains("hidden")`,
+      "set_default finished",
+      15000,
+    );
+    const setItemDefault = await paktIsDefault(true);
+    const badgeAfterSet = await evaluate(`document.getElementById("assoc-pakt-badge").textContent`);
+    const fbAfterSet = await evaluate(`document.getElementById("assoc-feedback").textContent`);
+    assert(
+      (setItemDefault && badgeAfterSet === "已是默认打开方式") || (!setItemDefault && fbAfterSet.length > 0),
+      `设为默认结果诚实反映系统真实状态（isDefault=${setItemDefault}，徽标=${badgeAfterSet}）`,
+    );
+    console.log(`  INFO  设为默认反馈：${fbAfterSet}`);
+
+    await waitFor(`!document.getElementById("assoc-remove-default-btn").disabled`, "remove_default button enabled after set");
+    await evaluate(`document.getElementById("assoc-remove-default-btn").click()`);
+    await waitFor(
+      `document.getElementById("assoc-pakt-badge").textContent === "未设为默认" && !document.getElementById("assoc-feedback").classList.contains("hidden")`,
+      "remove_default restored initial non-default state",
+      15000,
+    );
+    const removedItemDefault = await paktIsDefault(true);
+    assert(
+      removedItemDefault === false,
+      `恢复默认后后端真实状态已复原（isDefault=${removedItemDefault}）`,
+    );
+    console.log(`  INFO  恢复默认反馈：${await evaluate(`document.getElementById("assoc-feedback").textContent`)}`);
+  }
 
   // Reopen settings once so screenshot captures clean baseline without transient feedback banner.
   await evaluate(`document.getElementById("settings-close-btn").click()`);
   await waitFor(`document.getElementById("settings-modal").classList.contains("hidden")`, "settings closed before clean screenshot");
   await evaluate(`document.getElementById("settings-open-btn").click()`);
   await waitFor(`!document.getElementById("settings-modal").classList.contains("hidden")`, "settings reopened for clean screenshot");
-  await sleep(400);
+  await evaluate(`document.getElementById("settings-tab-appearance").click()`);
+  await waitFor(
+    `document.getElementById("settings-panel-appearance").classList.contains("is-active")`,
+    "settings appearance tab active before screenshot",
+  );
+  await sleep(300);
+  await screenshot("settings-appearance.png");
+  await evaluate(`document.getElementById("settings-tab-assoc").click()`);
+  await waitFor(
+    `document.getElementById("settings-panel-assoc").classList.contains("is-active")`,
+    "settings association tab active before screenshot",
+  );
+  await sleep(300);
   await screenshot("settings-light.png");
 
   // Press Escape to close settings dialog (single layer close).
@@ -342,6 +404,11 @@ await waitFor(
 console.log("\n[C] 设置页：网络源切换持久化落盘与立即生效");
 await evaluate(`document.getElementById("settings-open-btn").click()`);
 await waitFor(`!document.getElementById("settings-modal").classList.contains("hidden")`, "settings reopened");
+await evaluate(`document.getElementById("settings-tab-network").click()`);
+await waitFor(
+  `document.getElementById("settings-panel-network").classList.contains("is-active") && document.getElementById("settings-tab-network").getAttribute("aria-selected") === "true"`,
+  "settings network tab active",
+);
 
 async function selectNetMode(modeValue) {
   await evaluate(`(() => {
@@ -394,7 +461,7 @@ await sleep(700);
     };
   })()`);
   assert(preCheck.hasLogo && preCheck.logoLoaded, "关于页独立 Logo 容器内图像真实加载完成（naturalWidth>0）");
-  assert(preCheck.currentVersion === "v0.1.0-preview.2", `关于页当前版本显示正确（${preCheck.currentVersion}）`);
+  assert(preCheck.currentVersion === "v0.1.0-preview.3", `关于页当前版本显示正确（${preCheck.currentVersion}）`);
   assert(preCheck.syncCalls === 0 && preCheck.badge === "未检查", "打开关于页不自动联网，保持「未检查」诚实初始状态");
 }
 
@@ -440,15 +507,15 @@ await waitFor(`!document.getElementById("about-modal").classList.contains("hidde
   await evaluate(`(() => {
     window.__SA_TEST__.mockSync = {
       apiVersion: "p0c-v1",
-      currentVersion: "0.1.0-preview.2",
+      currentVersion: "0.1.0-preview.3",
       source: "cache",
       channel: "cache",
       fetchedAtUnixMs: Date.now() - 3600000,
-      bundledLatestVersion: "0.1.0-preview.2",
+      bundledLatestVersion: "0.1.0-preview.3",
       bundledHasCurrent: true,
       hasCache: true,
       updateAvailable: false,
-      latestVersion: "0.1.0-preview.2",
+      latestVersion: "0.1.0-preview.3",
       notice: "模拟离线回退：所有在线源均连接超时。",
       noticeKind: "warn",
       releases: [],
@@ -465,11 +532,11 @@ await waitFor(`!document.getElementById("about-modal").classList.contains("hidde
   await evaluate(`(() => {
     window.__SA_TEST__.mockSync = {
       apiVersion: "p0c-v1",
-      currentVersion: "0.1.0-preview.2",
+      currentVersion: "0.1.0-preview.3",
       source: "github",
       channel: "api-mirror",
       fetchedAtUnixMs: Date.now(),
-      bundledLatestVersion: "0.1.0-preview.2",
+      bundledLatestVersion: "0.1.0-preview.3",
       bundledHasCurrent: true,
       hasCache: true,
       updateAvailable: true,
@@ -535,6 +602,7 @@ assert(await evaluate(`document.documentElement.dataset.theme === "dark"`), "已
 
 await evaluate(`document.getElementById("settings-open-btn").click()`);
 await waitFor(`!document.getElementById("settings-modal").classList.contains("hidden")`, "settings dark open");
+await evaluate(`document.getElementById("settings-tab-appearance").click()`);
 await sleep(200);
 await screenshot("settings-dark.png");
 await evaluate(`document.getElementById("settings-close-btn").click()`);
@@ -589,6 +657,7 @@ for (const [w, h, label] of [
   // Settings modal in narrow viewport.
   await evaluate(`document.getElementById("settings-open-btn").click()`);
   await waitFor(`!document.getElementById("settings-modal").classList.contains("hidden")`, "settings narrow open");
+  await evaluate(`document.getElementById("settings-tab-appearance").click()`);
   await sleep(200);
   const setGeom = await evaluate(`(() => {
     const cardEl = document.querySelector("#settings-modal .settings-card");

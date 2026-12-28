@@ -1,20 +1,46 @@
-//! Windows file association management for `.pakt` (per-user HKCU only).
+//! Windows file association management for every format Opakt can open
+//! (per-user HKCU only).
 //!
 //! Hard rules:
 //! - Never write `Explorer\FileExts\.ext\UserChoice` (protected by Windows hash).
 //! - Never touch HKLM (no admin required).
 //! - Never trust our own settings flag: always verify the real shell default via
-//!   `AssocQueryStringW(ASSOCSTR_EXECUTABLE)` and compare the executable path.
-//! - Only whitelist formats the app can actually open (currently `.pakt` only);
-//!   planned multi-format extensions are displayed read-only/disabled so users
-//!   cannot accidentally associate formats the current build cannot read.
+//!   registry state and `AssocQueryStringW`.
+//! - Only whitelist formats the current build can actually open (Pakt, ZIP,
+//!   7z, TAR family aliases and read-only RAR); unsupported extensions such as
+//!   bare `.gz` are rejected even if a caller bypasses the UI.
 
 use opakt_bridge::BridgeError;
 use serde::Serialize;
 
-pub const SUPPORTED_EXT_PAKT: &str = "pakt";
 pub const PROG_ID_PAKT: &str = "Opakt.Archive";
 pub const APP_REG_NAME: &str = "opakt-desktop.exe";
+const PROG_FRIENDLY_NAME: &str = "Opakt 归档";
+
+/// 当前版本真正可以打开/解压的扩展名白名单与界面展示名。
+pub const SUPPORTED_FORMATS: &[(&str, &str)] = &[
+    ("pakt", "Pakt 归档"),
+    ("zip", "ZIP 压缩包"),
+    ("7z", "7z 压缩包"),
+    ("rar", "RAR 压缩包（只读提取）"),
+    ("tar", "TAR 归档"),
+    ("tar.gz", "TAR.GZ 归档"),
+    ("tgz", "TAR.GZ 归档（.tgz 别名）"),
+    ("tar.xz", "TAR.XZ 归档"),
+    ("txz", "TAR.XZ 归档（.txz 别名）"),
+    ("tar.zst", "TAR.ZST 归档"),
+    ("tzst", "TAR.ZST 归档（.tzst 别名）"),
+    ("tar.bz2", "TAR.BZ2 归档"),
+    ("tbz2", "TAR.BZ2 归档（.tbz2 别名）"),
+    ("tbz", "TAR.BZ2 归档（.tbz 别名）"),
+];
+
+pub fn label_for_ext(ext: &str) -> Option<&'static str> {
+    SUPPORTED_FORMATS
+        .iter()
+        .find(|(candidate, _)| *candidate == ext)
+        .map(|(_, label)| *label)
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,22 +79,9 @@ pub struct FileAssocActionDto {
     pub message: String,
 }
 
+/// 旧版“规划格式”列表：P0-D/P0-E 之后已全部纳入支持清单，保留空列表兼容旧前端字段。
 pub fn planned_formats() -> Vec<PlannedAssocItemDto> {
-    [
-        ("zip", "ZIP 归档"),
-        ("7z", "7-Zip 归档"),
-        ("rar", "RAR 压缩包"),
-        ("tar", "TAR 归档"),
-        ("gz", "GZIP 压缩"),
-        ("tar.gz", "TAR.GZ 归档"),
-    ]
-    .into_iter()
-    .map(|(ext, label)| PlannedAssocItemDto {
-        ext: ext.to_string(),
-        label: label.to_string(),
-        note: "多格式读取支持开发中，当前版本暂不可设为默认".to_string(),
-    })
-    .collect()
+    Vec::new()
 }
 
 pub fn normalize_ext_input(raw: &str) -> Result<String, BridgeError> {
@@ -81,7 +94,7 @@ pub fn normalize_ext_input(raw: &str) -> Result<String, BridgeError> {
     {
         return Err(BridgeError::invalid_request());
     }
-    if trimmed != SUPPORTED_EXT_PAKT {
+    if label_for_ext(&trimmed).is_none() {
         return Err(BridgeError::invalid_request());
     }
     Ok(trimmed)
@@ -90,13 +103,18 @@ pub fn normalize_ext_input(raw: &str) -> Result<String, BridgeError> {
 pub fn query_overview() -> FileAssocOverviewDto {
     #[cfg(windows)]
     {
-        let supported = vec![win::query_item(
-            SUPPORTED_EXT_PAKT,
-            "Pakt 归档",
-            PROG_ID_PAKT,
-            APP_REG_NAME,
-            "Software\\Opakt\\AssociationBackup",
-        )];
+        let supported = SUPPORTED_FORMATS
+            .iter()
+            .map(|(ext, label)| {
+                win::query_item(
+                    ext,
+                    label,
+                    PROG_ID_PAKT,
+                    APP_REG_NAME,
+                    "Software\\Opakt\\AssociationBackup",
+                )
+            })
+            .collect();
         FileAssocOverviewDto {
             platform_supported: true,
             supported,
@@ -115,11 +133,12 @@ pub fn query_overview() -> FileAssocOverviewDto {
 
 pub fn set_default(ext_raw: &str) -> Result<FileAssocActionDto, BridgeError> {
     let ext = normalize_ext_input(ext_raw)?;
+    let label = label_for_ext(&ext).unwrap_or("归档文件");
     #[cfg(windows)]
     {
         Ok(win::set_default(
             &ext,
-            "Pakt 归档",
+            label,
             PROG_ID_PAKT,
             APP_REG_NAME,
             "Software\\Opakt\\AssociationBackup",
@@ -127,35 +146,38 @@ pub fn set_default(ext_raw: &str) -> Result<FileAssocActionDto, BridgeError> {
     }
     #[cfg(not(windows))]
     {
-        let _ = ext;
+        let _ = (ext, label);
         Err(BridgeError::invalid_request())
     }
 }
 
 pub fn remove_default(ext_raw: &str) -> Result<FileAssocActionDto, BridgeError> {
     let ext = normalize_ext_input(ext_raw)?;
+    let label = label_for_ext(&ext).unwrap_or("归档文件");
     #[cfg(windows)]
     {
         Ok(win::remove_default(
             &ext,
+            label,
             PROG_ID_PAKT,
             "Software\\Opakt\\AssociationBackup",
         ))
     }
     #[cfg(not(windows))]
     {
-        let _ = ext;
+        let _ = (ext, label);
         Err(BridgeError::invalid_request())
     }
 }
 
 pub fn set_open_with(ext_raw: &str, enabled: bool) -> Result<FileAssocActionDto, BridgeError> {
     let ext = normalize_ext_input(ext_raw)?;
+    let label = label_for_ext(&ext).unwrap_or("归档文件");
     #[cfg(windows)]
     {
         Ok(win::set_open_with(
             &ext,
-            "Pakt 归档",
+            label,
             PROG_ID_PAKT,
             APP_REG_NAME,
             enabled,
@@ -164,14 +186,14 @@ pub fn set_open_with(ext_raw: &str, enabled: bool) -> Result<FileAssocActionDto,
     }
     #[cfg(not(windows))]
     {
-        let _ = (ext, enabled);
+        let _ = (ext, label, enabled);
         Err(BridgeError::invalid_request())
     }
 }
 
 /// Launch the native Windows "Open with" chooser (system writes a valid UserChoice).
-/// `preferred_pakt_file` is an optional existing `.pakt` file to anchor the dialog;
-/// otherwise a tiny placeholder `.pakt` file is created in `app_data_dir`.
+/// `preferred_pakt_file` is an optional existing file matching the requested extension
+/// to anchor the dialog; otherwise a tiny placeholder file is created in `app_data_dir`.
 pub fn open_system_openwith_dialog(
     ext_raw: &str,
     app_data_dir: &std::path::Path,
@@ -179,13 +201,14 @@ pub fn open_system_openwith_dialog(
     hwnd_owner: isize,
 ) -> Result<FileAssocActionDto, BridgeError> {
     let ext = normalize_ext_input(ext_raw)?;
+    let label = label_for_ext(&ext).unwrap_or("归档文件");
     #[cfg(windows)]
     {
-        win::open_openwith_dialog(&ext, app_data_dir, preferred_pakt_file, hwnd_owner)
+        win::open_openwith_dialog(&ext, label, app_data_dir, preferred_pakt_file, hwnd_owner)
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_data_dir, preferred_pakt_file, hwnd_owner);
+        let _ = (ext, label, app_data_dir, preferred_pakt_file, hwnd_owner);
         Err(BridgeError::invalid_request())
     }
 }
@@ -453,7 +476,12 @@ mod win {
             &open_cmd,
         )?;
         let supported_types = format!("{app_base}\\SupportedTypes");
-        set_string_value(&supported_types, Some(".pakt"), "")?;
+        let cap_file_assoc = format!("{cap_subkey}\\FileAssociations");
+        for (ext, _) in SUPPORTED_FORMATS {
+            let dotted = format!(".{ext}");
+            set_string_value(&supported_types, Some(&dotted), "")?;
+            set_string_value(&cap_file_assoc, Some(&dotted), prog_id)?;
+        }
 
         // 3) Capabilities for Windows Settings -> Default apps discovery.
         set_string_value(
@@ -466,11 +494,6 @@ mod win {
             cap_subkey,
             Some("ApplicationDescription"),
             "Opakt 归档工具 — 不止打包，还是一份约定",
-        )?;
-        set_string_value(
-            &format!("{cap_subkey}\\FileAssociations"),
-            Some(".pakt"),
-            prog_id,
         )?;
 
         Ok(())
@@ -552,7 +575,13 @@ mod win {
         } else {
             ("Opakt", "Software\\Opakt\\Capabilities")
         };
-        if let Err(msg) = register_app(prog_id, label, app_reg_name, reg_app_name_key, cap_key) {
+        if let Err(msg) = register_app(
+            prog_id,
+            PROG_FRIENDLY_NAME,
+            app_reg_name,
+            reg_app_name_key,
+            cap_key,
+        ) {
             return FileAssocActionDto {
                 item: query_item(ext, label, prog_id, app_reg_name, backup_key),
                 success: false,
@@ -609,12 +638,12 @@ mod win {
         }
     }
 
-    pub fn remove_default(ext: &str, prog_id: &str, backup_key: &str) -> FileAssocActionDto {
-        let label = if ext == SUPPORTED_EXT_PAKT {
-            "Pakt 归档"
-        } else {
-            "归档文件"
-        };
+    pub fn remove_default(
+        ext: &str,
+        label: &str,
+        prog_id: &str,
+        backup_key: &str,
+    ) -> FileAssocActionDto {
         let ext_key = format!("Software\\Classes\\.{ext}");
         let cur_class_default = get_string_value(&ext_key, None);
         if cur_class_default.as_deref() == Some(prog_id) {
@@ -664,8 +693,14 @@ mod win {
             } else {
                 ("Opakt", "Software\\Opakt\\Capabilities")
             };
-            register_app(prog_id, label, app_reg_name, reg_app_name_key, cap_key)
-                .and_then(|_| set_none_value(&subkey, prog_id))
+            register_app(
+                prog_id,
+                PROG_FRIENDLY_NAME,
+                app_reg_name,
+                reg_app_name_key,
+                cap_key,
+            )
+            .and_then(|_| set_none_value(&subkey, prog_id))
         } else {
             delete_value(&subkey, Some(prog_id));
             Ok(())
@@ -695,6 +730,7 @@ mod win {
 
     pub fn open_openwith_dialog(
         ext: &str,
+        label: &str,
         app_data_dir: &Path,
         preferred_pakt_file: Option<&Path>,
         hwnd_owner: isize,
@@ -702,13 +738,20 @@ mod win {
         // Ensure our ProgID and OpenWithProgids entry are registered before the dialog opens.
         let _ = register_app(
             PROG_ID_PAKT,
-            "Pakt 归档",
+            PROG_FRIENDLY_NAME,
             APP_REG_NAME,
             "Opakt",
             "Software\\Opakt\\Capabilities",
         );
 
-        let file_to_anchor = if let Some(p) = preferred_pakt_file.filter(|p| p.is_file()) {
+        let ext_suffix = format!(".{}", ext.to_ascii_lowercase());
+        let preferred_matches = preferred_pakt_file.filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(&ext_suffix))
+        });
+        let file_to_anchor = if let Some(p) = preferred_matches {
             p.to_path_buf()
         } else {
             match ensure_sample_anchor_file(app_data_dir, ext) {
@@ -730,14 +773,14 @@ mod win {
         let cancelled = (hr as u32) == 0x8007_04C7;
         notify_assoc_changed();
         std::thread::sleep(std::time::Duration::from_millis(150));
-        let item = query_item(ext, "Pakt 归档", PROG_ID_PAKT, APP_REG_NAME, "");
+        let item = query_item(ext, label, PROG_ID_PAKT, APP_REG_NAME, "");
 
         if item.is_default {
             return Ok(FileAssocActionDto {
                 item,
                 success: true,
                 needs_user_choice: false,
-                message: "已通过系统窗口将 .pakt 默认打开方式设为 Opakt。".to_string(),
+                message: format!("已通过系统窗口将 .{ext} 默认打开方式设为 Opakt。"),
             });
         }
         if hr >= 0 || cancelled {
@@ -759,9 +802,9 @@ mod win {
             item,
             success: false,
             needs_user_choice: true,
-            message:
-                "系统已打开 Windows「默认应用」设置页，请在页面中搜索 .pakt 并选择 Opakt 完成关联。"
-                    .to_string(),
+            message: format!(
+                "系统已打开 Windows「默认应用」设置页，请在页面中搜索 .{ext} 并选择 Opakt 完成关联。"
+            ),
         })
     }
 
@@ -889,7 +932,7 @@ mod win {
                 Some(prog)
             );
 
-            let _ = remove_default("opaktut", prog, "Software\\Opakt\\TestAssocBackup");
+            let _ = remove_default("opaktut", "Test", prog, "Software\\Opakt\\TestAssocBackup");
             // Raw HKCU default restored back to OriginalTest.App.
             assert_eq!(
                 get_string_value("Software\\Classes\\.opaktut", None).as_deref(),
@@ -915,12 +958,32 @@ mod win {
 
         #[test]
         fn invalid_extensions_rejected_before_touching_registry() {
-            assert!(normalize_ext_input("zip").is_err());
-            assert!(normalize_ext_input("7z").is_err());
+            assert!(normalize_ext_input("gz").is_err());
+            assert!(normalize_ext_input("exe").is_err());
             assert!(normalize_ext_input("../exe").is_err());
             assert!(normalize_ext_input("").is_err());
             assert!(normalize_ext_input("pakt\0evil").is_err());
             assert_eq!(normalize_ext_input(".PAKT").unwrap(), "pakt");
+            assert_eq!(normalize_ext_input(".ZIP").unwrap(), "zip");
+            assert_eq!(normalize_ext_input("7z").unwrap(), "7z");
+            assert_eq!(normalize_ext_input("rar").unwrap(), "rar");
+            assert_eq!(normalize_ext_input(".tar.gz").unwrap(), "tar.gz");
+        }
+
+        #[test]
+        fn supported_formats_cover_all_readable_extensions() {
+            let exts: Vec<&str> = SUPPORTED_FORMATS.iter().map(|(ext, _)| *ext).collect();
+            for expected in [
+                "pakt", "zip", "7z", "rar", "tar", "tar.gz", "tgz", "tar.xz", "txz", "tar.zst",
+                "tzst", "tar.bz2", "tbz2", "tbz",
+            ] {
+                assert!(exts.contains(&expected), "missing .{expected}");
+            }
+            assert!(planned_formats().is_empty());
+            let overview = query_overview();
+            assert!(overview.planned.is_empty());
+            assert!(overview.supported.iter().any(|item| item.ext == "rar"));
+            assert!(overview.supported.iter().any(|item| item.ext == "zip"));
         }
 
         #[test]

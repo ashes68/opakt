@@ -58,7 +58,7 @@ fn pack_options_dto_backward_compatible_deserialization() {
 
     let empty: PackOptionsDto = serde_json::from_str("{}").expect("empty payload defaults");
     assert_eq!(empty, PackOptionsDto::default());
-    assert_eq!(BRIDGE_API_VERSION, "p0c-v1");
+    assert_eq!(BRIDGE_API_VERSION, "p0d-v1");
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn pack_verify_extract_return_execution_summaries_without_path_leak() {
     assert_eq!(content, data);
 
     let caps = service.capabilities();
-    assert_eq!(caps.api_version, "p0c-v1");
+    assert_eq!(caps.api_version, "p0d-v1");
     assert!(caps.formats[0].notes.contains("pakt-engine 1.0.1"));
     assert!(!caps.formats[0].notes.contains("preview.2"));
 

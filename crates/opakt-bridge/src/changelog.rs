@@ -281,6 +281,7 @@ fn invalid_url_error(message: &str) -> BridgeError {
         pakt_code: None,
         pakt_name: None,
         message: message.to_string(),
+        conflict_rel_paths: Vec::new(),
     }
 }
 
