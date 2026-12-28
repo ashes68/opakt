@@ -596,12 +596,12 @@ await evaluate(`(() => {
   document.getElementById("pack-codec").value = "auto";
   document.getElementById("pack-compete").checked = false;
   document.getElementById("pack-dict-auto").checked = false;
-  document.getElementById("pack-fec").value = "4,2";
+  document.getElementById("pack-fec").value = "light";
   document.getElementById("pack-start-btn").click();
   return true;
 })()`);
 await waitFor(`Boolean(window.__mock.pendingPack)`, "pack fec error invoke");
-await evaluate(`window.__mock.rejectPack({ code: "PAKT_ERROR", paktCode: 1, paktName: "E_ARG", message: "开启 FEC 时输入数据不足一个完整条带（Pakt 规则 E_ARG）。请关闭纠错保护或换用 4:2 档。" })`);
+await evaluate(`window.__mock.rejectPack({ code: "PAKT_ERROR", paktCode: 1, paktName: "E_ARG", message: "开启 FEC 时没有可建条带的数据段（Pakt 规则 E_ARG）。请关闭纠错保护、换用轻量/均衡档或增加文件量。" })`);
 await waitFor(`document.getElementById("error-code")?.textContent.includes("E_ARG")`, "pack E_ARG banner");
 p = await packSnap();
 check("pack.argFailureShowsBannerOnly", p.errorHidden === false && p.packResultHidden === true && p.progressHidden === true, p);

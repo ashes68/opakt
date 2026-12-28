@@ -2361,6 +2361,7 @@ name = "opakt-pakt"
 version = "0.1.0-preview.2"
 dependencies = [
  "pakt-engine",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2377,9 +2378,9 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "pakt-crypto"
-version = "0.0.0-preview.2"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0799c4b649691bfcc2a7b310f263e4dabe3f30cb673af0ed2a6e497fae6c9a1c"
+checksum = "b98ce35cc15ef51bb20ba3a0422e76fe43bb1bb91951772a12ea20733ffe880d"
 dependencies = [
  "argon2",
  "bech32",
@@ -2400,9 +2401,9 @@ dependencies = [
 
 [[package]]
 name = "pakt-engine"
-version = "0.0.0-preview.2"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5d7d403c792832fba74dca0c27ecdb28320bb2feb145e55ea887a353260e471"
+checksum = "802100b0b2a90f659197939223fff47f0d6fe7e1f082f53e943fbbf53a8a693c"
 dependencies = [
  "getrandom 0.2.17",
  "lzma-rust2",
@@ -2415,18 +2416,18 @@ dependencies = [
 
 [[package]]
 name = "pakt-filters"
-version = "0.0.0-preview.2"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "140760df32df0945489118bd98082b55cee0d4c8a4bf36cd13a8981ce3d0e67b"
+checksum = "9184ee02bf46a3c0e2b43041fef8bc3fd51416d61ad0bfbf02cdf8e47248b965"
 dependencies = [
  "pakt-spec",
 ]
 
 [[package]]
 name = "pakt-spec"
-version = "0.0.0-preview.2"
+version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc15fb660573e37baab7be701b1a2a75c8bddce12811d816782db197ebdbc647"
+checksum = "06f4efc046683d7c1de72a39d6181d3ad11b8d51ee429353e757e85c8d2a36b7"
 dependencies = [
  "caseless",
  "unicode-normalization",

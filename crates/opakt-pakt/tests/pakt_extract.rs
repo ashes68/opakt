@@ -205,7 +205,7 @@ fn selected_extract_only_writes_selected_member_without_verify_phase() {
 }
 
 #[test]
-fn extract_never_overwrites_existing_entry_and_returns_partial_report() {
+fn extract_never_overwrites_existing_entry_and_rejects_before_writing() {
     let temp = TempDir::new("conflict");
     let dest = temp.path().join("out");
     std::fs::create_dir_all(&dest).expect("create output dir");
@@ -228,14 +228,15 @@ fn extract_never_overwrites_existing_entry_and_returns_partial_report() {
         std::fs::read(dest.join("numbers.bin")).expect("read sentinel"),
         b"sentinel"
     );
-    let extracted: Vec<&str> = failure
-        .report
-        .extracted
-        .iter()
-        .map(|entry| entry.path.as_str())
-        .collect();
-    assert_eq!(extracted, ["empty.txt", "notes.md"]);
+    // Pakt 全量提取融合扫描（34eb797）在校验与写临时文件前先做目标占用预检：
+    // 冲突直接 E_PATH 且不发布任何条目，因此报告里没有此前已“提交”的条目。
+    assert!(
+        failure.report.extracted.is_empty(),
+        "全量提取遇到占用应在写入前整体拒绝，不产生已发布条目"
+    );
     assert!(!dest.join("readme.txt").exists());
+    assert!(!dest.join("empty.txt").exists());
+    assert!(!dest.join("notes.md").exists());
 }
 
 #[test]

@@ -81,6 +81,31 @@ type OpenArchive = {
   entries: ArchiveEntry[];
 };
 
+type ActualExecutionInfo = {
+  route: string;
+  plannedSlots: number;
+  completedTasks: number;
+  peakInFlightSlots: number;
+  peakReservedKib: number;
+  plannedPeakReservedKib: number;
+  withinPlannedPeak: boolean;
+};
+
+type ExecutionSummaryInfo = {
+  operation: string;
+  mode: string;
+  storageClass: string;
+  storageAutoDetected: boolean;
+  threads: number;
+  plannedRoute: string;
+  plannedSlots: number;
+  taskReserveKib: number;
+  windowBudgetKib: number;
+  reasonCode: string;
+  explain: string;
+  actual: ActualExecutionInfo | null;
+};
+
 type VerifyArchive = {
   operationId: string;
   entriesVerified: number;
@@ -91,6 +116,7 @@ type VerifyArchive = {
   signatureFingerprintHex: string | null;
   signatureTrust: string;
   externalRootChecked: boolean;
+  execution?: ExecutionSummaryInfo | null;
 };
 
 type ExtractedEntry = {
@@ -115,6 +141,7 @@ type ExtractArchive = {
   mode: ExtractMode;
   requestedMemberCount: number;
   report: ExtractReport;
+  execution?: ExecutionSummaryInfo | null;
 };
 
 type ExtractFailure = {
@@ -186,6 +213,9 @@ type PackOptionsPayload = {
   compete: boolean;
   fec: string;
   dictAuto: boolean;
+  xzProfile: string | null;
+  concurrency: string;
+  threads: number;
 };
 
 type PackArchive = {
@@ -203,6 +233,7 @@ type PackArchive = {
   dictionaryBytes: number;
   dictAutoFallback: string | null;
   merkleRootHex: string;
+  execution?: ExecutionSummaryInfo | null;
 };
 
 const state: {
@@ -350,6 +381,10 @@ const elements = {
   packShowPassword: byId<HTMLInputElement>("pack-show-password"),
   packCodec: byId<HTMLSelectElement>("pack-codec"),
   packFec: byId<HTMLSelectElement>("pack-fec"),
+  packXzProfile: byId<HTMLSelectElement>("pack-xz-profile"),
+  packConcurrency: byId<HTMLSelectElement>("pack-concurrency"),
+  packThreads: byId<HTMLInputElement>("pack-threads"),
+  packConcNote: byId<HTMLParagraphElement>("pack-conc-note"),
   packCompete: byId<HTMLInputElement>("pack-compete"),
   packDictAuto: byId<HTMLInputElement>("pack-dict-auto"),
   packModalError: byId<HTMLDivElement>("pack-modal-error"),
@@ -1399,6 +1434,101 @@ function renderProgress(): void {
   elements.cancelOperationBtn.textContent = state.cancelRequested ? "正在取消…" : "取消";
 }
 
+function storageClassLabelText(value: string, autoDetected: boolean): string {
+  const base =
+    value === "nvme"
+      ? "NVMe 固态硬盘"
+      : value === "sata-ssd"
+        ? "SATA 固态硬盘"
+        : value === "hdd"
+          ? "机械硬盘"
+          : value === "removable"
+            ? "移动存储介质"
+            : value === "network"
+              ? "网络存储 / 网盘"
+              : "未识别介质";
+  return autoDetected ? `${base}（自动探测）` : base;
+}
+
+function executionRouteLabelText(route: string): string {
+  switch (route) {
+    case "sequential":
+      return "顺序执行（单线程）";
+    case "frame-parallel":
+      return "数据帧并行编码";
+    case "store-seal-parallel":
+      return "STORE 封砖并行";
+    case "read-brick-parallel":
+      return "读侧按砖并行解码";
+    case "read-frame-parallel":
+      return "读侧帧并行解码";
+    default:
+      return route;
+  }
+}
+
+function executionReasonLabelText(code: string): string {
+  switch (code) {
+    case "enabled":
+      return "满足并发调度条件";
+    case "policy":
+      return "按单线程策略执行";
+    case "power-thermal":
+      return "省电或温控策略限制";
+    case "cpu":
+      return "CPU 核心数限制";
+    case "memory":
+      return "可用内存预算限制";
+    case "workload-size":
+      return "数据量较小（未达 8 MiB 并发门槛），顺序更划算";
+    case "single-task":
+      return "单任务工作量不足，保持顺序执行";
+    case "store-pack":
+      return "当前存储介质不适合 STORE 并发打包";
+    case "storage":
+      return "存储介质并发策略限制";
+    default:
+      return code;
+  }
+}
+
+function pushExecutionRows(
+  rows: Array<[string, string, string?]>,
+  exec: ExecutionSummaryInfo | null | undefined,
+): void {
+  if (!exec) {
+    return;
+  }
+  rows.push(["存储介质", storageClassLabelText(exec.storageClass, exec.storageAutoDetected)]);
+  const routeText = executionRouteLabelText(exec.plannedRoute);
+  rows.push(["执行路线", exec.reasonCode === "enabled" ? routeText : `${routeText}（${executionReasonLabelText(exec.reasonCode)}）`]);
+  if (exec.actual) {
+    rows.push(["并发与槽位", `${exec.threads} 线程 · 规划 ${exec.plannedSlots} 槽 · 峰值在飞 ${exec.actual.peakInFlightSlots} 槽`]);
+    const reservedKib = exec.actual.peakReservedKib;
+    const plannedPeakKib = exec.actual.plannedPeakReservedKib;
+    rows.push([
+      "调度记账峰值",
+      `${formatBytes(reservedKib * 1024)} / 规划上限 ${formatBytes(plannedPeakKib * 1024)}${exec.actual.withinPlannedPeak ? "（未超预算）" : "（超预算）"}`,
+    ]);
+  } else {
+    rows.push(["并发与槽位", `${exec.threads} 线程 · 规划 ${exec.plannedSlots} 槽`]);
+    rows.push(["单任务记账", `${formatBytes(exec.taskReserveKib * 1024)} · 窗口预算 ${formatBytes(exec.windowBudgetKib * 1024)}`]);
+  }
+}
+
+function executionBoundaryNote(
+  exec: ExecutionSummaryInfo | null | undefined,
+): string | null {
+  if (!exec) {
+    return null;
+  }
+  const base =
+    "并发由 Pakt 1.0 设备自适应规划器决策（可降级为顺序执行）；报告中「记账」「窗口预算」为引擎内部任务预留与账本上限，不等于进程物理内存占用（RSS）。";
+  return exec.actual === null && exec.operation === "extract"
+    ? `${base}上游 Pakt 1.0 暂不汇总提取全流程的聚合记账报告，此处展示规划与实际工作线程信息。`
+    : base;
+}
+
 function renderExtractReport(): void {
   const success = state.extract;
   const failure = state.extractFailure;
@@ -1429,12 +1559,22 @@ function renderExtractReport(): void {
   const body = document.createDocumentFragment();
   if (failure) {
     let message: string;
+    const published = report.extracted.length;
     if (failure.error.code === "CANCELLED") {
-      message = "操作已取消。取消前已解压的文件会保留在目标文件夹中；未写完的临时文件已清理。";
+      message =
+        published > 0
+          ? `操作已取消。取消前已发布的 ${published} 项会保留在目标文件夹中；未写完的临时文件已清理。`
+          : "操作已取消。尚未发布任何文件；未写完的临时文件已清理。";
     } else if (failure.error.code === "PAKT_ERROR" && failure.error.paktName === "E_PATH") {
-      message = `目标位置存在同名文件或目录，提取不会覆盖已有成员（E_PATH）；失败前已写入的成员保留在目标文件夹。`;
+      message =
+        published > 0
+          ? `目标位置存在同名文件或目录，提取不会覆盖已有成员（E_PATH）；此前已写入的 ${published} 项保留在目标文件夹。`
+          : "目标位置存在同名文件或目录，提取不会覆盖已有成员（E_PATH）；未写入任何文件（全部提取会在写入前整体拒绝冲突）。";
     } else {
-      message = `${errorTitle(failure.error)}：${failure.error.message}（${errorCodeText(failure.error)}）。失败前已写入的成员保留在目标文件夹。`;
+      message =
+        published > 0
+          ? `${errorTitle(failure.error)}：${failure.error.message}（${errorCodeText(failure.error)}）。失败前已写入的 ${published} 项保留在目标文件夹。`
+          : `${errorTitle(failure.error)}：${failure.error.message}（${errorCodeText(failure.error)}）。未向目标文件夹写入任何成员。`;
     }
     body.append(createElement("p", "extract-message", message));
   }
@@ -1452,6 +1592,7 @@ function renderExtractReport(): void {
     ["已写入成员", `${report.extracted.length} 项`],
     ["元数据警告", `${report.warnings.length} 条`],
   ];
+  pushExecutionRows(rows, success?.execution);
   for (const [key, value, className] of rows) {
     const dt = createElement("dt", undefined, key);
     const dd = createElement("dd", className, value);
@@ -1511,11 +1652,15 @@ function renderExtractReport(): void {
   }
 
   const boundaryNote = success
-    ? "全部提取会先完成整档校验再写入；所选提取只校验所选的文件。已有同名文件不会被覆盖。文件修改时间等元数据恢复失败不影响文件内容。"
+    ? "全部提取会先完成整档校验再写入；所选提取只校验所选的文件。已有同名文件不会被覆盖（全部提取在写入前整体拒绝冲突）。文件修改时间等元数据恢复失败不影响文件内容。"
     : failure!.error.code === "CANCELLED"
-      ? "取消在数据块或文件边界生效，不会中断正在写入的文件。已解压的文件会保留，且不支持续传；未写完的临时文件会被清理。"
-      : "每个文件先写入同目录临时文件，写完后才移入目标位置，不会留下半截文件。已解压的文件会保留，已有同名文件不会被覆盖。";
+      ? "取消在数据块或文件边界生效，不会中断正在写入的文件。校验阶段取消不会发布任何文件；已发布的成员会保留，且不支持续传；未写完的临时文件会被清理。"
+      : "成员会先写入目标目录内的临时文件，校验通过后才移入正式位置，不会留下半截文件。已有同名文件不会被覆盖；失败时已发布的成员会保留在目标文件夹。";
   body.append(createElement("p", "verify-note", boundaryNote));
+  const execNote = executionBoundaryNote(success?.execution);
+  if (execNote) {
+    body.append(createElement("p", "verify-note", execNote));
+  }
   elements.extractBody.replaceChildren(body);
 }
 
@@ -1562,6 +1707,7 @@ function renderVerifyReport(): void {
     ["签名信任", "未判定（未配置可信公钥）"],
     ["外部期望根", verify.externalRootChecked ? "已核对" : "未执行（未提供外部根）"],
   ];
+  pushExecutionRows(rows, verify.execution);
   for (const [key, value, className] of rows) {
     const dt = createElement("dt", undefined, key);
     const dd = createElement("dd", className, value);
@@ -1572,7 +1718,12 @@ function renderVerifyReport(): void {
     "verify-note",
     "整档验证通过表示全部数据块、Merkle 根与签名验证均已通过。当前未配置可信的签名公钥来源，因此签名验证通过不代表文件发布者身份已确认。",
   );
-  elements.verifyBody.replaceChildren(grid, note);
+  const execNote = executionBoundaryNote(verify.execution);
+  if (execNote) {
+    elements.verifyBody.replaceChildren(grid, note, createElement("p", "verify-note", execNote));
+  } else {
+    elements.verifyBody.replaceChildren(grid, note);
+  }
 }
 
 function renderErrorBanner(): void {
@@ -2076,6 +2227,15 @@ async function startPack(): Promise<void> {
     return;
   }
 
+  const concurrencyMode = elements.packConcurrency.value;
+  const parsedThreads = Number(elements.packThreads.value);
+  const fixedThreads = Number.isFinite(parsedThreads) ? Math.trunc(parsedThreads) : 0;
+  if (concurrencyMode === "fixed" && (fixedThreads < 1 || fixedThreads > 64)) {
+    setPackModalError("并发线程数须在 1 到 64 之间。", elements.packThreads);
+    return;
+  }
+  const xzScopeActive = elements.packCodec.value === "xz" || elements.packCompete.checked;
+
   const sourceIds = state.packSources.map((s) => s.sourceId);
   const outputId = state.packOutput.outputId;
   const options: PackOptionsPayload = {
@@ -2083,6 +2243,9 @@ async function startPack(): Promise<void> {
     compete: elements.packCompete.checked,
     fec: elements.packFec.value,
     dictAuto: elements.packDictAuto.checked,
+    xzProfile: xzScopeActive ? elements.packXzProfile.value : null,
+    concurrency: concurrencyMode,
+    threads: concurrencyMode === "fixed" ? fixedThreads : Math.min(64, Math.max(1, fixedThreads || 4)),
   };
 
   state.packModalOpen = false;
@@ -2206,6 +2369,7 @@ function renderPackResult(): void {
       ["纠错保护", result.fec ? "已开启（FEC 纠错）" : "未开启"],
       ["Merkle 根", result.merkleRootHex, "hash"],
     ];
+    pushExecutionRows(rows, result.execution);
     const body = document.createDocumentFragment();
     const grid = createElement("dl", "verify-grid");
     for (const [key, value, className] of rows) {
@@ -2226,6 +2390,10 @@ function renderPackResult(): void {
         "压缩包已完整写入保存位置，原始文件未做任何改动；此压缩包未附带签名块。如需确认完整性，可在列表中打开后执行「整档校验」。",
       ),
     );
+    const packExecNote = executionBoundaryNote(result.execution);
+    if (packExecNote) {
+      body.append(createElement("p", "verify-note", packExecNote));
+    }
 
     if (result.selectionId) {
       const actionRow = createElement("div", "pack-report-actions");
@@ -2263,6 +2431,26 @@ function renderPackResult(): void {
   elements.packResult.classList.add("hidden");
 }
 
+function syncPackControlsDisabled(busy: boolean): void {
+  elements.packCodec.disabled = busy;
+  elements.packFec.disabled = busy;
+  elements.packCompete.disabled = busy;
+  elements.packDictAuto.disabled = busy;
+  const codec = elements.packCodec.value;
+  const xzScopeActive = codec === "xz" || elements.packCompete.checked;
+  elements.packXzProfile.disabled = busy || !xzScopeActive;
+  elements.packConcurrency.disabled = busy;
+  elements.packThreads.disabled = busy || elements.packConcurrency.value !== "fixed";
+  const mode = elements.packConcurrency.value;
+  const note =
+    mode === "off"
+      ? "单线程顺序执行：所有任务按单线程推进，不启用多槽位并发。"
+      : mode === "fixed"
+        ? "指定线程数为请求上限，引擎会按窗口预算与单任务预留自动收敛（如预算不足 4 槽时收敛为 3 槽）。"
+        : "自动模式综合核心数、剩余内存与存储类型规划并发；小文件任务会自动保持顺序执行。";
+  elements.packConcNote.textContent = note;
+}
+
 function renderPackModal(): void {
   elements.packModal.classList.toggle("hidden", !state.packModalOpen);
   if (!state.packModalOpen) {
@@ -2270,6 +2458,7 @@ function renderPackModal(): void {
   }
 
   const busy = state.busy !== null;
+  syncPackControlsDisabled(busy);
   elements.packAddFilesBtn.disabled = busy;
   elements.packAddFolderBtn.disabled = busy;
   elements.packPickOutputBtn.disabled = busy;
@@ -2479,6 +2668,11 @@ function attachEvents(): void {
     elements.packPasswordInput.type = show ? "text" : "password";
     elements.packPasswordConfirm.type = show ? "text" : "password";
   });
+  for (const control of [elements.packCodec, elements.packCompete, elements.packConcurrency]) {
+    control.addEventListener("change", () => {
+      syncPackControlsDisabled(state.busy !== null);
+    });
+  }
   for (const input of [elements.packPasswordInput, elements.packPasswordConfirm]) {
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {

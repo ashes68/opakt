@@ -1,7 +1,7 @@
 use opakt_pakt::{
     extract_archive_with_control, open_archive, pack_archive_with_control, probe_archive,
-    verify_archive, verify_archive_with_control, CancelToken, Credential, PackCodec, PackConfig,
-    PaktFailureKind, PaktPhase,
+    verify_archive, verify_archive_with_control, CancelToken, Credential, FecProfile, PackCodec,
+    PackConfig, PaktFailureKind, PaktPhase,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -466,4 +466,82 @@ fn fec_packing_and_no_stripe_e_arg_behavior_match_pakt() {
     .expect_err("k=3 is below Pakt minimum 4");
     assert_eq!(bad_err.kind(), PaktFailureKind::Argument);
     assert!(!bad_out.exists());
+}
+
+#[test]
+fn fec_profile_light_balanced_succeed_and_conflict_is_rejected() {
+    let tmp = TempDir::new("fec-profile");
+    let input_dir = tmp.path().join("profile-src");
+    std::fs::create_dir_all(&input_dir).unwrap();
+    // PaktLz uses 4 MiB frames; five 4 MiB zero files become five data bricks,
+    // enough for auto profile stripes but not for fixed 16:2.
+    for i in 0..5 {
+        std::fs::write(
+            input_dir.join(format!("z{i}.bin")),
+            vec![0u8; 4 * 1024 * 1024],
+        )
+        .unwrap();
+    }
+
+    for (label, profile) in [
+        ("light", FecProfile::Light),
+        ("balanced", FecProfile::Balanced),
+    ] {
+        let out = tmp.path().join(format!("{label}.pakt"));
+        let summary = pack_archive_with_control(
+            &out,
+            std::slice::from_ref(&input_dir),
+            Credential::Plaintext,
+            &PackConfig {
+                codec: Some(PackCodec::PaktLz),
+                fec_profile: Some(profile),
+                ..PackConfig::default()
+            },
+            &CancelToken::new(),
+            |_| {},
+        )
+        .unwrap_or_else(|err| panic!("{label} profile must pack five bricks: {err:?}"));
+        assert!(summary.fec, "{label} summary must flag FEC");
+        let probe = probe_archive(&out).unwrap();
+        assert!(probe.header.fec, "{label} archive header must flag FEC");
+        verify_archive(&out, Credential::Plaintext)
+            .unwrap_or_else(|err| panic!("{label} verify failed: {err:?}"));
+    }
+
+    // Strong maps to fixed 16,2 and therefore rejects a five-brick archive.
+    let strong_out = tmp.path().join("strong.pakt");
+    let strong_err = pack_archive_with_control(
+        &strong_out,
+        std::slice::from_ref(&input_dir),
+        Credential::Plaintext,
+        &PackConfig {
+            codec: Some(PackCodec::PaktLz),
+            fec_profile: Some(FecProfile::Strong),
+            ..PackConfig::default()
+        },
+        &CancelToken::new(),
+        |_| {},
+    )
+    .expect_err("strong 16:2 needs 16 bricks");
+    assert_eq!(strong_err.pakt_name(), Some("E_ARG"));
+    assert!(!strong_out.exists());
+
+    // Explicit legacy FEC and a profile are mutually exclusive.
+    let conflict_out = tmp.path().join("conflict.pakt");
+    let conflict = pack_archive_with_control(
+        &conflict_out,
+        std::slice::from_ref(&input_dir),
+        Credential::Plaintext,
+        &PackConfig {
+            codec: Some(PackCodec::PaktLz),
+            fec: Some((4, 2)),
+            fec_profile: Some(FecProfile::Light),
+            ..PackConfig::default()
+        },
+        &CancelToken::new(),
+        |_| {},
+    )
+    .expect_err("fec and fec_profile must conflict");
+    assert_eq!(conflict.kind(), PaktFailureKind::Argument);
+    assert!(!conflict_out.exists());
 }

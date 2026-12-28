@@ -272,7 +272,7 @@
             <ul class="empty-points">
               <li>查看文件列表并按路径筛选</li>
               <li>整档校验、解压全部/所选文件，或新建压缩包</li>
-              <li>已有同名文件不会被覆盖；取消时已解压的文件会保留</li>
+              <li>已有同名文件不会被覆盖（全部提取在写入前整体拒绝冲突）；取消时已发布的文件会保留</li>
               <li>目前仅支持 .pakt 格式，暂不支持 ZIP、7z、RAR</li>
             </ul>
             <button class="btn btn-primary js-pick" type="button">打开 .pakt…</button>
@@ -366,7 +366,7 @@
               <span>已耗时 <strong id="progress-elapsed">—</strong></span>
               <span>预计剩余 <strong id="progress-eta">—</strong></span>
             </div>
-            <p id="progress-note" class="hint progress-note">取消在数据块或文件边界生效；已解压的文件会保留，未写完的临时文件会清理。</p>
+            <p id="progress-note" class="hint progress-note">取消在数据块或文件边界生效；已发布的文件会保留，未写完的临时文件会清理。</p>
           </div>
 
           <div class="reports-dock">
@@ -483,10 +483,36 @@
               纠错保护（FEC）
               <select id="pack-fec" class="field-input">
                 <option value="off">关闭（默认）</option>
-                <option value="16,2">标准 FEC 16:2（适合较大归档）</option>
-                <option value="4,2">紧凑 FEC 4:2（适合较小归档）</option>
+                <option value="light">轻量（自动分条带，r=1，低冗余）</option>
+                <option value="balanced">均衡（自动分条带，r=2，中等冗余）</option>
+                <option value="strong">强化（固定 16:2，r=2）</option>
+                <option value="4,2">高冗余 4:2（高级选项，预计体积开销 ≥50%）</option>
               </select>
             </label>
+
+            <label class="pack-field field-label" for="pack-xz-profile">
+              XZ 压缩档位（Pakt 1.0）
+              <select id="pack-xz-profile" class="field-input">
+                <option value="max">Max（最高压缩率，默认）</option>
+                <option value="balanced">Balanced（均衡档，HC4 预热）</option>
+                <option value="fast">Fast（快速档，速度优先）</option>
+              </select>
+            </label>
+
+            <label class="pack-field field-label" for="pack-concurrency">
+              并发模式
+              <select id="pack-concurrency" class="field-input">
+                <option value="auto">自动（按设备与数据量自适应）</option>
+                <option value="off">单线程（关闭并发）</option>
+                <option value="fixed">指定线程数</option>
+              </select>
+            </label>
+
+            <label class="pack-field field-label" for="pack-threads">
+              并发线程数（1–64）
+              <input id="pack-threads" class="field-input" type="number" min="1" max="64" step="1" value="4" />
+            </label>
+            <p id="pack-conc-note" class="pack-inline-note">自动模式综合核心数、剩余内存与存储类型规划并发；小文件任务会自动保持顺序执行。</p>
 
             <label class="check-row pack-span-full">
               <input id="pack-compete" type="checkbox" />
@@ -499,7 +525,10 @@
             </label>
           </div>
           <p class="pack-hint-line">
-            提示：开启纠错保护（FEC）需要至少凑满一个完整数据条带，文件太小仍开启时 Pakt 会拒绝并返回参数错误（E_ARG），不会留下坏包。
+            提示：FEC 会额外写入校验砖，归档体积会随档位上升。轻量/均衡按每个连续数据段自动均分条带（k≤64）并覆盖尾砖；单个数据段不足 4 个数据砖时无法建条带，整包没有可建条带的数据段时 Pakt 会返回 E_ARG 且不会留下坏包。高冗余 4:2 仅作高级选项，校验数据约为已压缩数据的 50%，体积代价明显。
+          </p>
+          <p class="pack-hint-line">
+            Pakt 1.0：PaktLZ 与 XZ 遇到压不动的大块数据会自动回退为存储帧（STORE），不会比原文件膨胀（不含 FEC 校验砖）；「XZ 压缩档位」在压缩方式选 XZ 或开启逐块自动竞争时生效。
           </p>
         </section>
 

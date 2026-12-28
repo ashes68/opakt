@@ -6,11 +6,11 @@
 //! key, or archive plaintext. Password copies are zeroized when a call returns.
 
 use opakt_pakt::{
-    extract_archive_with_control, name_policy_label, open_archive, pack_archive_with_control,
-    probe_archive, verify_archive_with_control, ArchiveHeader, CancelToken, Credential,
-    ExtractWarningKindInfo, ExtractedKindInfo, OpenedArchive, PackCodec, PackConfig,
-    PaktExtractFailure, PaktExtractReport, PaktFailure, PaktFailureKind, PaktPhase, PaktProgress,
-    VerifiedArchive,
+    extract_archive_with_policy, name_policy_label, open_archive, pack_archive_with_control,
+    probe_archive, verify_archive_with_policy, ArchiveHeader, CancelToken, ConcurrencyModeKind,
+    ConcurrencyPolicy, Credential, ExecutionSummary, ExtractWarningKindInfo, ExtractedKindInfo,
+    FecProfile, OpenedArchive, PackCodec, PackConfig, PaktExtractFailure, PaktExtractReport,
+    PaktFailure, PaktFailureKind, PaktPhase, PaktProgress, VerifiedArchive, XzProfile,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -137,6 +137,9 @@ pub struct VerifyArchiveDto {
     /// Opakt never converts a signature fingerprint into a trust verdict.
     pub signature_trust: String,
     pub external_root_checked: bool,
+    /// Pakt 1.0 concurrency plan and runtime accounting summary (additive).
+    #[serde(default)]
+    pub execution: Option<ExecutionSummaryDto>,
 }
 
 /// Progress/start event emitted for a running controlled operation.
@@ -213,6 +216,10 @@ pub struct ExtractArchiveDto {
     pub mode: String,
     pub requested_member_count: usize,
     pub report: ExtractReportDto,
+    /// Planned concurrency info; `actual` is None because upstream extract
+    /// does not emit an aggregate ExecutionReport.
+    #[serde(default)]
+    pub execution: Option<ExecutionSummaryDto>,
 }
 
 /// Error returned by the extract command, mirroring Pakt's
@@ -243,11 +250,24 @@ pub struct PackOptionsDto {
     pub codec: String,
     #[serde(default)]
     pub compete: bool,
-    /// `"off"`, `"16,2"` (standard) or `"4,2"` (compact).
+    /// `"off"` (default), `"light"` (auto stripes, r=1), `"balanced"` (auto
+    /// stripes, r=2), `"strong"` (fixed 16:2), or legacy `"16,2"` / `"4,2"`.
+    /// Legacy `"4,2"` is a high-redundancy option with ~50% parity overhead.
     #[serde(default = "default_pack_fec")]
     pub fec: String,
     #[serde(default)]
     pub dict_auto: bool,
+    /// Optional XZ profile: "max", "balanced" or "fast". None = default Max.
+    /// Only accepted when codec resolves to XZ or compete is enabled.
+    #[serde(default)]
+    pub xz_profile: Option<String>,
+    /// Concurrency policy: "auto" (device-aware planner), "off" (1 thread),
+    /// or "fixed" (bounded by `threads`, 1..=64). Default "auto" for desktop.
+    #[serde(default = "default_pack_concurrency")]
+    pub concurrency: String,
+    /// Worker thread request used when `concurrency == "fixed"`.
+    #[serde(default = "default_pack_threads")]
+    pub threads: usize,
 }
 
 fn default_pack_codec() -> String {
@@ -258,6 +278,14 @@ fn default_pack_fec() -> String {
     "off".to_string()
 }
 
+fn default_pack_concurrency() -> String {
+    "auto".to_string()
+}
+
+fn default_pack_threads() -> usize {
+    4
+}
+
 impl Default for PackOptionsDto {
     fn default() -> Self {
         Self {
@@ -265,6 +293,9 @@ impl Default for PackOptionsDto {
             compete: false,
             fec: default_pack_fec(),
             dict_auto: false,
+            xz_profile: None,
+            concurrency: default_pack_concurrency(),
+            threads: default_pack_threads(),
         }
     }
 }
@@ -307,6 +338,65 @@ pub struct PackArchiveDto {
     pub dictionary_bytes: usize,
     pub dict_auto_fallback: Option<String>,
     pub merkle_root_hex: String,
+    #[serde(default)]
+    pub execution: Option<ExecutionSummaryDto>,
+}
+
+/// Scheduler-accounting summary for one operation. Values such as
+/// `peak_reserved_kib` and `window_budget_kib` are Pakt internal task budget
+/// accounting, NOT process RSS (resident memory).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionSummaryDto {
+    pub operation: String,
+    pub mode: String,
+    pub storage_class: String,
+    pub storage_auto_detected: bool,
+    pub threads: usize,
+    pub planned_route: String,
+    pub planned_slots: usize,
+    pub task_reserve_kib: u64,
+    pub window_budget_kib: u64,
+    pub reason_code: String,
+    pub explain: String,
+    pub actual: Option<ActualExecutionDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ActualExecutionDto {
+    pub route: String,
+    pub planned_slots: usize,
+    pub completed_tasks: u64,
+    pub peak_in_flight_slots: usize,
+    pub peak_reserved_kib: u64,
+    pub planned_peak_reserved_kib: u64,
+    pub within_planned_peak: bool,
+}
+
+fn execution_dto(summary: ExecutionSummary) -> ExecutionSummaryDto {
+    ExecutionSummaryDto {
+        operation: summary.operation.to_string(),
+        mode: summary.mode_label.to_string(),
+        storage_class: summary.storage_class_label.to_string(),
+        storage_auto_detected: summary.storage_auto_detected,
+        threads: summary.threads,
+        planned_route: summary.planned_route.to_string(),
+        planned_slots: summary.planned_slots,
+        task_reserve_kib: summary.task_reserve_kib,
+        window_budget_kib: summary.window_budget_kib,
+        reason_code: summary.reason_code.to_string(),
+        explain: summary.explain,
+        actual: summary.actual.map(|actual| ActualExecutionDto {
+            route: actual.route_label.to_string(),
+            planned_slots: actual.planned_slots,
+            completed_tasks: actual.completed_tasks,
+            peak_in_flight_slots: actual.peak_in_flight_slots,
+            peak_reserved_kib: actual.peak_reserved_kib,
+            planned_peak_reserved_kib: actual.planned_peak_reserved_kib,
+            within_planned_peak: actual.within_planned_peak,
+        }),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -574,7 +664,7 @@ impl OpaktService {
                 list: true,
                 verify: true,
                 extract_member: true,
-                notes: "pakt-engine 0.0.0-preview.2；支持明文与口令加密；校验、提取与新建压缩包均带进度和取消"
+                notes: "pakt-engine 1.0.1；支持明文与口令加密；支持 XZ 三档、PaktLZ/XZ 压不动自动 STORE 回退与设备自适应并发；校验、提取与新建压缩包均带进度和取消"
                     .to_string(),
             }],
             credentials: vec!["plaintext".to_string(), "password".to_string()],
@@ -699,13 +789,19 @@ impl OpaktService {
         };
         observer(OperationEventDto::started(operation_id.clone(), "verify"));
         let verified = with_credential(password, |credential| {
-            verify_archive_with_control(&path, credential, &token, |progress| {
-                observer(OperationEventDto::progress(
-                    &operation_id,
-                    "verify",
-                    progress,
-                ));
-            })
+            verify_archive_with_policy(
+                &path,
+                credential,
+                &token,
+                |progress| {
+                    observer(OperationEventDto::progress(
+                        &operation_id,
+                        "verify",
+                        progress,
+                    ));
+                },
+                ConcurrencyPolicy::default(),
+            )
         })?;
         Ok(verify_dto(operation_id, verified))
     }
@@ -755,7 +851,7 @@ impl OpaktService {
 
         let password = password.map(Zeroizing::new);
         let credential = Credential::from_password(password.as_deref().map(|value| value.as_str()));
-        let result = extract_archive_with_control(
+        let result = extract_archive_with_policy(
             &archive_path,
             &destination_path,
             credential,
@@ -768,13 +864,15 @@ impl OpaktService {
                     progress,
                 ));
             },
+            ConcurrencyPolicy::default(),
         );
         match result {
-            Ok(report) => Ok(ExtractArchiveDto {
+            Ok((report, execution)) => Ok(ExtractArchiveDto {
                 operation_id,
                 mode: mode.to_string(),
                 requested_member_count: members.len(),
                 report: extract_report_dto(report),
+                execution: Some(execution_dto(execution)),
             }),
             Err(PaktExtractFailure { failure, report }) => Err(ExtractFailureDto {
                 error: failure.into(),
@@ -964,25 +1062,68 @@ impl OpaktService {
                 BridgeError::invalid_pack_request("不支持的压缩编码方式，请重新选择。")
             })?)
         };
-        let fec = match options.fec.as_str() {
-            "off" => None,
-            "16,2" => Some((16u16, 2u16)),
-            "4,2" => Some((4u16, 2u16)),
+        let (fec, fec_profile) = match options.fec.as_str() {
+            "off" => (None, None),
+            "light" => (None, Some(FecProfile::Light)),
+            "balanced" => (None, Some(FecProfile::Balanced)),
+            "strong" => (None, Some(FecProfile::Strong)),
+            "16,2" => (Some((16u16, 2u16)), None),
+            "4,2" => (Some((4u16, 2u16)), None),
             _ => {
                 return Err(BridgeError::invalid_pack_request(
-                    "不支持的纠错保护（FEC）参数，请重新选择。",
+                    "不支持的纠错保护（FEC）档位，请重新选择。",
                 ));
             }
         };
+        let xz_profile = match options.xz_profile.as_deref() {
+            None => None,
+            Some("max") => Some(XzProfile::Max),
+            Some("balanced") => Some(XzProfile::Balanced),
+            Some("fast") => Some(XzProfile::Fast),
+            _ => {
+                return Err(BridgeError::invalid_pack_request(
+                    "不支持的 XZ 档位，请选择 Max、Balanced 或 Fast。",
+                ));
+            }
+        };
+        if xz_profile.is_some() && !options.compete && pack_codec != Some(PackCodec::Xz) {
+            return Err(BridgeError::invalid_pack_request(
+                "XZ 档位仅在压缩方式选择 XZ，或开启「逐块自动竞争」时生效。",
+            ));
+        }
+        let concurrency_mode = match options.concurrency.as_str() {
+            "auto" => ConcurrencyModeKind::Auto,
+            "off" => ConcurrencyModeKind::Off,
+            "fixed" => ConcurrencyModeKind::Fixed,
+            _ => {
+                return Err(BridgeError::invalid_pack_request(
+                    "并发模式无效，请选择自动、单线程或指定线程数。",
+                ));
+            }
+        };
+        if concurrency_mode == ConcurrencyModeKind::Fixed && !(1..=64).contains(&options.threads) {
+            return Err(BridgeError::invalid_pack_request(
+                "并发线程数须在 1 到 64 之间。",
+            ));
+        }
         let config = PackConfig {
             codec: pack_codec,
             compete: options.compete,
             fec,
+            fec_profile,
             dict_auto: options.dict_auto,
+            xz_profile,
+            concurrency: ConcurrencyPolicy {
+                mode: concurrency_mode,
+                threads: options.threads,
+                storage_hint: Default::default(),
+            },
         };
-        config
-            .validate()
-            .map_err(|_| BridgeError::invalid_pack_request("纠错保护（FEC）参数超出允许范围。"))?;
+        config.validate().map_err(|_| {
+            BridgeError::invalid_pack_request(
+                "打包参数超出允许范围（请检查纠错保护 FEC 与并发设置）。",
+            )
+        })?;
 
         if encrypt && password.as_deref().unwrap_or("").is_empty() {
             return Err(BridgeError::invalid_pack_request(
@@ -1071,6 +1212,7 @@ impl OpaktService {
                     dictionary_bytes: summary.dictionary_bytes,
                     dict_auto_fallback: summary.dict_auto_fallback.map(str::to_owned),
                     merkle_root_hex: hex(&summary.merkle_root),
+                    execution: Some(execution_dto(summary.execution)),
                 })
             }
             Err(failure) => Err(map_pack_failure(failure)),
@@ -1153,7 +1295,7 @@ fn map_pack_failure(error: PaktFailure) -> BridgeError {
                 code: "PAKT_ERROR".to_string(),
                 pakt_code: Some(opakt_pakt::e_arg_pakt_code()),
                 pakt_name: Some("E_ARG".to_string()),
-                message: "Pakt 参数检查未通过：若启用了纠错保护（FEC），数据块可能不足以凑满一个完整条带，请换较小的 FEC 参数、关闭 FEC 或增加文件量（E_ARG）。".to_string(),
+                message: "Pakt 参数检查未通过：若启用了纠错保护（FEC），数据块可能不足以凑满一个完整条带，请换用轻量/均衡档、关闭 FEC 或增加文件量（E_ARG）。".to_string(),
             },
             _ => error.into(),
         },
@@ -1280,6 +1422,7 @@ fn verify_dto(operation_id: String, verified: VerifiedArchive) -> VerifyArchiveD
         signature_fingerprint_hex: verified.signature_fingerprint.as_ref().map(|fp| hex(fp)),
         signature_trust: "not_evaluated".to_string(),
         external_root_checked: false,
+        execution: Some(execution_dto(verified.execution)),
     }
 }
 

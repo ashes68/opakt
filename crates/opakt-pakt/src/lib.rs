@@ -7,7 +7,7 @@
 //!   (`verify_archive_source_with_control`);
 //! * full or selected-regular-file extraction, with progress/cancellation and
 //!   the structured Pakt extract report (`extract_archive_with_control`);
-//! * new-archive creation (`pack_paths_with_control`) aligned with Pakt CLI
+//! * new-archive creation (Pakt 1.0 `pack_paths_with_context`) aligned with Pakt CLI
 //!   `pack` defaults: PaktLz FAST when `--codec` is omitted (Store base under
 //!   `--compete`), `portable` name policy, content hashes on, optional FEC and
 //!   shared-dictionary training, with progress and cooperative cancellation.
@@ -17,17 +17,22 @@
 //! this adapter. Only `pakt-engine`'s public crate-root exports are used here;
 //! no `pakt-cli` and no private modules.
 
+pub mod concurrency;
+
+use concurrency::{plan_for_hint, with_actual_report};
 use pakt_engine::{
     extract_archive_with_control as pakt_extract_archive_with_control, inspect_archive_source,
-    pack_paths_with_control as pakt_pack_paths_with_control, verify_archive_source_with_control,
-    ArchiveReader, Codec, EngineError, ErrorCode, ExtractFailure, ExtractOptions, ExtractReport,
-    ExtractWarningKind, ExtractedKind, FecParams, FileSource, OperationControl, PackOptions,
-    PaktError, ProgressEvent, ProgressObserver, ProgressPhase, ReadOptions, Secret,
-    NAME_POLICY_PORTABLE,
+    pack_paths_with_context, pack_paths_with_context_and_fec_profile,
+    verify_archive_source_with_context, ArchiveReader, Codec, EngineError, ErrorCode,
+    ExecutionRecorder, ExtractFailure, ExtractOptions, ExtractReport, ExtractWarningKind,
+    ExtractedKind, FecParams, FileSource, OperationContext, OperationControl, PackOptions,
+    PaktError, ProgressEvent, ProgressObserver, ProgressPhase, Secret, WorkloadHint,
+    WorkloadOperation, NAME_POLICY_PORTABLE,
 };
 use std::path::{Path, PathBuf};
 
-pub use pakt_engine::CancelToken;
+pub use concurrency::{ConcurrencyModeKind, ConcurrencyPolicy, ExecutionSummary, StorageClassHint};
+pub use pakt_engine::{CancelToken, FecProfile, XzProfile};
 
 pub const FORMAT_LABEL: &str = "PAKT-1";
 
@@ -262,6 +267,7 @@ pub struct VerifiedArchive {
     pub merkle_root: [u8; 32],
     pub used_mirror: bool,
     pub signature_fingerprint: Option<[u8; 32]>,
+    pub execution: ExecutionSummary,
 }
 
 /// Kind of an extracted entry.
@@ -421,23 +427,61 @@ pub fn verify_archive_with_control(
     cancel: &CancelToken,
     observer: impl Fn(PaktProgress) + Send + Sync,
 ) -> Result<VerifiedArchive, PaktFailure> {
+    verify_archive_with_policy(
+        path,
+        credential,
+        cancel,
+        observer,
+        ConcurrencyPolicy::default(),
+    )
+}
+
+/// Whole-archive verification with an explicit concurrency policy. Brick and
+/// single-brick frame parallelism come from Pakt 1.0 `ReadOptions` planned via
+/// `tuning::plan_execution`, and the attached `ExecutionRecorder` reports the
+/// runtime route and scheduler-accounting peaks.
+pub fn verify_archive_with_policy(
+    path: &Path,
+    credential: Credential<'_>,
+    cancel: &CancelToken,
+    observer: impl Fn(PaktProgress) + Send + Sync,
+    policy: ConcurrencyPolicy,
+) -> Result<VerifiedArchive, PaktFailure> {
     check_input_file(path)?;
     let source = FileSource::open(path).map_err(|_| PaktFailure::io())?;
     let len = source.len();
+    let mut hint = WorkloadHint::new(WorkloadOperation::Verify).with_input_bytes(len);
+    if let Ok(info) = inspect_archive_source(&source, len) {
+        let bricks = info
+            .superblock
+            .total_bricks
+            .saturating_sub(u64::from(info.superblock.manifest_brick_count));
+        hint = hint.with_estimated_bricks(bricks);
+    }
+    let planned =
+        plan_for_hint("verify", policy, &hint, Some(path)).map_err(|_| PaktFailure::argument())?;
     let progress = |event: ProgressEvent| observer(progress_from_pakt(event));
     let control = OperationControl {
         progress: Some(&progress as &dyn ProgressObserver),
         cancel: Some(cancel),
     };
-    let summary = verify_archive_source_with_control(
+    let recorder = ExecutionRecorder::new();
+    let context = OperationContext::from_control(control).with_recorder(&recorder);
+    let summary = verify_archive_source_with_context(
         &source,
         len,
         credential.as_pakt(),
         None,
-        ReadOptions::sequential(),
-        control,
-    )
-    .map_err(PaktFailure::from_engine)?;
+        planned.read,
+        context,
+    );
+    let summary = match summary {
+        Ok(value) => value,
+        Err(error) if cancel.is_cancelled() && is_cancel_sentinel(&error) => {
+            return Err(PaktFailure::cancelled());
+        }
+        Err(error) => return Err(PaktFailure::from_engine(error)),
+    };
     let used_mirror = summary.used_mirror;
     let header = header_from_superblock!(&summary.superblock, len, used_mirror);
     Ok(VerifiedArchive {
@@ -447,6 +491,7 @@ pub fn verify_archive_with_control(
         merkle_root: summary.merkle_root,
         used_mirror,
         signature_fingerprint: summary.signature_fingerprint,
+        execution: with_actual_report(planned.summary, recorder.report()),
     })
 }
 
@@ -469,18 +514,59 @@ pub fn extract_archive_with_control(
     cancel: &CancelToken,
     observer: impl Fn(PaktProgress) + Send + Sync,
 ) -> Result<PaktExtractReport, PaktExtractFailure> {
+    extract_archive_with_policy(
+        path,
+        dest_dir,
+        credential,
+        members,
+        cancel,
+        observer,
+        ConcurrencyPolicy::default(),
+    )
+    .map(|(report, _)| report)
+}
+
+/// Extract with a planned `ReadOptions` policy applied to Pakt's internal
+/// whole-archive pre-verification and member streaming. Upstream does not emit
+/// an aggregate `ExecutionReport` for extract, so `execution.actual` stays `None`.
+pub fn extract_archive_with_policy(
+    path: &Path,
+    dest_dir: &Path,
+    credential: Credential<'_>,
+    members: &[String],
+    cancel: &CancelToken,
+    observer: impl Fn(PaktProgress) + Send + Sync,
+    policy: ConcurrencyPolicy,
+) -> Result<(PaktExtractReport, ExecutionSummary), PaktExtractFailure> {
     if let Err(failure) = check_input_file(path) {
         return Err(PaktExtractFailure {
             failure,
             report: PaktExtractReport::default(),
         });
     }
+    let mut hint = WorkloadHint::new(WorkloadOperation::Extract);
+    if let Ok(source) = FileSource::open(path) {
+        let len = source.len();
+        hint = hint.with_input_bytes(len);
+        if let Ok(info) = inspect_archive_source(&source, len) {
+            let bricks = info
+                .superblock
+                .total_bricks
+                .saturating_sub(u64::from(info.superblock.manifest_brick_count));
+            hint = hint.with_estimated_bricks(bricks);
+        }
+    }
+    let planned =
+        plan_for_hint("extract", policy, &hint, Some(path)).map_err(|_| PaktExtractFailure {
+            failure: PaktFailure::argument(),
+            report: PaktExtractReport::default(),
+        })?;
     let progress = |event: ProgressEvent| observer(progress_from_pakt(event));
     let control = OperationControl {
         progress: Some(&progress as &dyn ProgressObserver),
         cancel: Some(cancel),
     };
-    let options = ExtractOptions::default();
+    let options = ExtractOptions { read: planned.read };
     match pakt_extract_archive_with_control(
         path,
         dest_dir,
@@ -489,15 +575,9 @@ pub fn extract_archive_with_control(
         &options,
         control,
     ) {
-        Ok(report) => Ok(extract_report_from_pakt(report)),
+        Ok(report) => Ok((extract_report_from_pakt(report), planned.summary)),
         Err(ExtractFailure { error, report }) => {
-            // Pinned compatibility shim for pakt-engine 0.0.0-preview.2:
-            // full extraction runs its pre-extraction verify through an
-            // internal PaktError path that maps Pakt's cancellation sentinel
-            // (`E_ARG`, context `operation cancelled`) to `EngineError::Pakt`
-            // instead of `EngineError::Cancelled`. Only reclassify that exact
-            // sentinel when our own token actually requested cancellation.
-            let failure = if cancel.is_cancelled() && is_preview2_cancel_sentinel(&error) {
+            let failure = if cancel.is_cancelled() && is_cancel_sentinel(&error) {
                 PaktFailure::cancelled()
             } else {
                 PaktFailure::from_engine(error)
@@ -510,7 +590,10 @@ pub fn extract_archive_with_control(
     }
 }
 
-fn is_preview2_cancel_sentinel(error: &EngineError) -> bool {
+/// Pakt routes some preflight/source cancellations through `PaktError`
+/// (`E_ARG`, context `operation cancelled`) via `from_source_pakt` rather than
+/// `EngineError::Cancelled`. Only reclassify when our own token is cancelled.
+fn is_cancel_sentinel(error: &EngineError) -> bool {
     match error {
         EngineError::Pakt(pakt) => {
             pakt.code == ErrorCode::Arg && pakt.context == "operation cancelled"
@@ -609,21 +692,45 @@ impl PackCodec {
 /// `codec.unwrap_or(if compete { Store } else { PaktLz })`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PackConfig {
-    /// `None` means the user did not explicitly pick a codec (`--codec` omitted).
+    /// `None` = CLI `--codec` omitted: PaktLz FAST (`Store` when `compete` is true).
     pub codec: Option<PackCodec>,
-    /// `--compete`: choose a codec per data frame.
     pub compete: bool,
-    /// Optional Reed-Solomon FEC `(k, r)` parameters. Valid ranges follow Pakt:
-    /// `k` in `4..=64`, `r` in `1..=8`, `k + r <= 255`.
+    /// Explicit legacy FEC parameters (`(k, r)`); mutually exclusive with
+    /// [`Self::fec_profile`].
     pub fec: Option<(u16, u16)>,
-    /// `--dict auto`: train a shared dictionary when Pakt's size/count thresholds are met.
+    /// Pakt FEC profile: `Light` (r=1) / `Balanced` (r=2) auto-split each
+    /// contiguous data-brick segment into evenly sized `k <= 64` stripes and
+    /// cover tail bricks; `Strong` maps to fixed 16,2.
+    pub fec_profile: Option<FecProfile>,
     pub dict_auto: bool,
+    /// Explicit `--xz-profile` equivalent. `None` uses `XzProfile::Max`.
+    /// Only valid with XZ codec or `compete` (mirrors Pakt CLI validation).
+    pub xz_profile: Option<XzProfile>,
+    /// Concurrency planning policy (Auto by default on desktop).
+    pub concurrency: ConcurrencyPolicy,
 }
 
 impl PackConfig {
     pub fn validate(&self) -> Result<(), PaktFailure> {
-        if let Some((k, r)) = self.fec {
-            FecParams::new(k, r).map_err(|_| PaktFailure::argument())?;
+        if self.fec.is_some() && self.fec_profile.is_some() {
+            return Err(PaktFailure::argument());
+        }
+        if let Some((data, parity)) = self.fec {
+            let ok = (data == 16 && parity == 2) || (data == 4 && parity == 2);
+            if !ok {
+                return Err(PaktFailure::argument());
+            }
+        }
+        let effective = self.codec.unwrap_or(if self.compete {
+            PackCodec::Store
+        } else {
+            PackCodec::PaktLz
+        });
+        if self.xz_profile.is_some() && !self.compete && effective != PackCodec::Xz {
+            return Err(PaktFailure::argument());
+        }
+        if !self.concurrency.is_valid() {
+            return Err(PaktFailure::argument());
         }
         Ok(())
     }
@@ -644,8 +751,8 @@ pub struct PackedArchive {
     pub signed: bool,
     pub plaintext: bool,
     pub fec: bool,
-    /// `"paktlz"`, `"store"`, `"zstd"`, `"xz"` when fixed, or `"compete"` when `--compete` is on.
     pub codec_label: String,
+    pub execution: ExecutionSummary,
 }
 
 /// Create a brand-new `.pakt` archive with progress snapshots and cooperative cancellation.
@@ -699,6 +806,7 @@ pub fn pack_archive_with_control(
 
     let options = PackOptions {
         codec: engine_codec,
+        xz_profile: config.xz_profile.unwrap_or(XzProfile::Max),
         compete: config.compete,
         content_hash: true,
         filters: Vec::new(),
@@ -708,23 +816,45 @@ pub fn pack_archive_with_control(
         name_policy: NAME_POLICY_PORTABLE,
         signing_key: None,
     };
+    let input_bytes = estimate_input_bytes(inputs);
+    let hint = WorkloadHint::for_pack(&options, Some(input_bytes));
+    let planned = plan_for_hint("pack", config.concurrency, &hint, Some(out_path))
+        .map_err(|_| PaktFailure::argument())?;
 
     let progress = |event: ProgressEvent| observer(progress_from_pakt(event));
     let control = OperationControl {
         progress: Some(&progress as &dyn ProgressObserver),
         cancel: Some(cancel),
     };
+    let recorder = ExecutionRecorder::new();
+    let context = OperationContext::from_control(control).with_recorder(&recorder);
 
-    let summary =
-        pakt_pack_paths_with_control(out_path, inputs, credential.as_pakt(), &options, control)
-            .map_err(|error| {
-                // Keep the same defensive cancellation-sentinel mapping as extraction.
-                if cancel.is_cancelled() && is_preview2_cancel_sentinel(&error) {
-                    PaktFailure::cancelled()
-                } else {
-                    PaktFailure::from_engine(error)
-                }
-            })?;
+    let summary_result = match config.fec_profile {
+        Some(profile) => pack_paths_with_context_and_fec_profile(
+            out_path,
+            inputs,
+            credential.as_pakt(),
+            &options,
+            planned.write,
+            context,
+            profile,
+        ),
+        None => pack_paths_with_context(
+            out_path,
+            inputs,
+            credential.as_pakt(),
+            &options,
+            planned.write,
+            context,
+        ),
+    };
+    let summary = summary_result.map_err(|error| {
+        if cancel.is_cancelled() && is_cancel_sentinel(&error) {
+            PaktFailure::cancelled()
+        } else {
+            PaktFailure::from_engine(error)
+        }
+    })?;
 
     Ok(PackedArchive {
         archive_len: summary.archive_len,
@@ -738,9 +868,43 @@ pub fn pack_archive_with_control(
         dict_auto_fallback: summary.dict_auto_fallback,
         signed: summary.signed,
         plaintext: matches!(credential, Credential::Plaintext),
-        fec: config.fec.is_some(),
+        fec: config.fec.is_some() || config.fec_profile.is_some(),
         codec_label,
+        execution: with_actual_report(planned.summary, recorder.report()),
     })
+}
+
+/// Best-effort logical byte estimate for workload planning (never alters pack inputs).
+/// Capped at 50,000 directory entries so planning never stalls on huge trees.
+fn estimate_input_bytes(inputs: &[impl AsRef<Path>]) -> u64 {
+    let mut total = 0u64;
+    let mut visited = 0usize;
+    let mut stack: Vec<PathBuf> = inputs.iter().map(|p| p.as_ref().to_path_buf()).collect();
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_file() {
+            total = total.saturating_add(meta.len());
+            continue;
+        }
+        if meta.is_dir() {
+            let Ok(entries) = std::fs::read_dir(&path) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                visited += 1;
+                if visited > 50_000 {
+                    return total;
+                }
+                stack.push(entry.path());
+            }
+        }
+    }
+    total
 }
 
 /// Human-readable PAKT name-policy label. `0` is loose, `1` is portable

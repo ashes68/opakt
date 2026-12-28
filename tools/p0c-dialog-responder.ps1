@@ -54,6 +54,7 @@ public static class OpaktWin32Dialogs {
 
     const uint WM_SETTEXT = 0x000C;
     const uint BM_CLICK = 0x00F5;
+    const uint WM_NEXTDLGCTL = 0x0028;
 
     public static List<IntPtr> FindDialogs(uint ownerPid) {
         var result = new List<IntPtr>();
@@ -139,6 +140,9 @@ public static class OpaktWin32Dialogs {
         string editId = hEdit.ToInt64().ToString();
         if (hEdit != IntPtr.Zero && !string.IsNullOrEmpty(path)) {
             SendMessage(hEdit, WM_SETTEXT, IntPtr.Zero, path);
+            // Queue focus move away from the filename Edit BEFORE the OK click so
+            // ComboBoxEx commits the typed path into its shell-item state first.
+            PostMessage(hDlg, WM_NEXTDLGCTL, IntPtr.Zero, IntPtr.Zero);
         }
         IntPtr hBtn = FindButtonById(hDlg, 1);
         if (hBtn != IntPtr.Zero) {
@@ -244,10 +248,10 @@ while ((Get-Date) -lt $deadline) {
         if ($handled.ContainsKey($key)) {
             $lastTicks = [long]$handled[$key]
             $ageSeconds = ([TimeSpan]::new($nowTicks - $lastTicks)).TotalSeconds
-            if ($ageSeconds -gt 2.5) {
+            if ($ageSeconds -gt 1.2) {
                 $attempts = 0
                 if ($retries.ContainsKey($key)) { $attempts = [int]$retries[$key] }
-                if ($attempts -lt 3) {
+                if ($attempts -lt 5) {
                     $retries[$key] = $attempts + 1
                     $handled[$key] = $nowTicks
                     [OpaktWin32Dialogs]::PostOkOnly($h)

@@ -14,8 +14,9 @@ rust-version = "1.92"
 repository = "https://github.com/ashes68/opakt"
 
 [workspace.dependencies]
-# Pakt 0.0.0-preview.2 已发布 crates.io；按 pakt-engine 开发指南 §2.2 精确 pin 并提交 Cargo.lock。
-pakt-engine = "=0.0.0-preview.2"
+# Pakt 1.0.1 稳定版维护版本已发布 crates.io；按 pakt-engine 开发指南 §2.2 精确 pin 并提交 Cargo.lock。
+# 内部依赖精确 pin pakt-spec/pakt-crypto/pakt-filters 1.0.1；调度器已合并为引擎私有模块，发布集合保持四库。
+pakt-engine = "=1.0.1"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 semver = "=1.0.28"
@@ -24,6 +25,11 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Networking_WinHttp",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_SystemInformation",
+    "Win32_System_WindowsProgramming",
     "Win32_System_DataExchange",
     "Win32_System_Registry",
     "Win32_System_Threading",

@@ -348,10 +348,12 @@ fn full_extract_reports_progress_and_writes_corpus() {
         .iter()
         .skip(1)
         .any(|event| event.phase.as_deref() == Some("verify")));
+    // 自 Pakt 全量提取融合扫描（34eb797）起，整档校验阶段只发 verify 砖进度，
+    // 不再按砖交错 streamFile；streamFile 仅保留给按成员选择提取路径。
     assert!(events
         .iter()
         .skip(1)
-        .any(|event| event.phase.as_deref() == Some("streamFile")));
+        .all(|event| event.phase.as_deref() != Some("streamFile")));
     let last = events.last().expect("last progress event");
     assert_eq!(last.phase.as_deref(), Some("extract"));
     assert_eq!(last.processed_bytes, 1198);
@@ -407,7 +409,7 @@ fn selected_extract_only_writes_selected_member_without_verify_phase() {
 }
 
 #[test]
-fn extract_never_overwrites_and_returns_partial_report() {
+fn full_extract_conflict_is_rejected_before_writing_anything() {
     let temp = TempDir::new("conflict");
     let dest = make_dest(&temp, "out");
     std::fs::write(dest.join("numbers.bin"), b"sentinel").expect("write sentinel");
@@ -432,18 +434,19 @@ fn extract_never_overwrites_and_returns_partial_report() {
     assert_eq!(failure.error.code, "PAKT_ERROR");
     assert_eq!(failure.error.pakt_code, Some(0x13));
     assert_eq!(failure.error.pakt_name.as_deref(), Some("E_PATH"));
-    let extracted: Vec<&str> = failure
-        .report
-        .extracted
-        .iter()
-        .map(|entry| entry.path.as_str())
-        .collect();
-    assert_eq!(extracted, ["empty.txt", "notes.md"]);
+    // Pakt 全量提取融合扫描（34eb797）在校验与写临时文件前先做目标占用预检：
+    // 冲突直接 E_PATH 且不发布任何条目，因此报告里没有此前已“提交”的条目。
+    assert!(
+        failure.report.extracted.is_empty(),
+        "全量提取遇到占用应在写入前整体拒绝，不产生已发布条目"
+    );
     assert_eq!(
         std::fs::read(dest.join("numbers.bin")).expect("read sentinel"),
         b"sentinel"
     );
     assert!(!dest.join("readme.txt").exists());
+    assert!(!dest.join("empty.txt").exists());
+    assert!(!dest.join("notes.md").exists());
 
     let json = serde_json::to_string(&failure).expect("serialize failure");
     assert!(!json.contains("Desktop"));

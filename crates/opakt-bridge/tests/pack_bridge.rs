@@ -359,6 +359,7 @@ fn pack_options_reject_experimental_codec_and_invalid_fec() {
         ("lzma", "off"),
         ("auto", "3,1"),
         ("auto", "bogus"),
+        ("auto", "turbo"),
     ] {
         let out_path = tmp.path().join(format!("bad-{codec}-{fec}.pakt"));
         let o = service.register_pack_output(out_path.clone()).unwrap();
@@ -431,4 +432,62 @@ fn pack_compete_mode_and_small_fec_e_arg_mapping() {
     assert_eq!(err.pakt_name.as_deref(), Some("E_ARG"));
     assert!(err.message.contains("FEC"));
     assert!(!out2.exists());
+}
+
+#[test]
+fn pack_fec_profiles_map_through_bridge_and_legacy_42_still_works() {
+    let tmp = TempDir::new("fec-profiles");
+    let src = tmp.path().join("five-bricks");
+    std::fs::create_dir_all(&src).unwrap();
+    for i in 0..5 {
+        std::fs::write(src.join(format!("z{i}.bin")), vec![0u8; 4 * 1024 * 1024]).unwrap();
+    }
+    let service = OpaktService::new();
+    let s = service.register_pack_source(src).unwrap();
+
+    for (label, fec, expected_fec) in [
+        ("light", "light", true),
+        ("balanced", "balanced", true),
+        ("legacy-4-2", "4,2", true),
+    ] {
+        let out = tmp.path().join(format!("{label}.pakt"));
+        let o = service.register_pack_output(out.clone()).unwrap();
+        let result = service
+            .pack_archive_controlled(
+                std::slice::from_ref(&s.source_id),
+                &o.output_id,
+                false,
+                None,
+                &PackOptionsDto {
+                    codec: "paktlz".into(),
+                    fec: fec.into(),
+                    ..PackOptionsDto::default()
+                },
+                |_| {},
+            )
+            .unwrap_or_else(|err| panic!("{label} pack failed: {err:?}"));
+        assert_eq!(result.fec, expected_fec, "{label} result.fec");
+        assert!(out.exists(), "{label} output must exist");
+    }
+
+    // "strong" maps to fixed 16,2: five bricks are insufficient -> E_ARG, not INVALID_REQUEST.
+    let strong_out = tmp.path().join("strong.pakt");
+    let strong_o = service.register_pack_output(strong_out.clone()).unwrap();
+    let err = service
+        .pack_archive_controlled(
+            std::slice::from_ref(&s.source_id),
+            &strong_o.output_id,
+            false,
+            None,
+            &PackOptionsDto {
+                codec: "paktlz".into(),
+                fec: "strong".into(),
+                ..PackOptionsDto::default()
+            },
+            |_| {},
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "PAKT_ERROR", "unexpected: {err:?}");
+    assert_eq!(err.pakt_name.as_deref(), Some("E_ARG"));
+    assert!(!strong_out.exists());
 }
